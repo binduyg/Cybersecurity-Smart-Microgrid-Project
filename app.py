@@ -263,6 +263,11 @@ class MicrogridBackendState:
                 cleaned["load"],
                 cleaned["timestamp"],
             )
+            print(
+                f"ML DEBUG | Solar={cleaned['solar']} | "
+                f"Battery={cleaned['battery']} | Load={cleaned['load']} | "
+                f"Prediction={prediction} | Score={score}"
+            )
             status = "NORMAL" if prediction == 1 else "ML_ANOMALY"
 
             reading_row = database.insert_reading(
