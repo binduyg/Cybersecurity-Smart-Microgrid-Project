@@ -40,13 +40,15 @@ MAX_READING_AGE_SECONDS = int(os.environ.get("MAX_READING_AGE_SECONDS", "300"))
 # Flask server settings
 FLASK_HOST = "0.0.0.0"
 FLASK_PORT = int(os.environ.get("PORT", os.environ.get("FLASK_PORT", "5000")))
-
-# Default demo accounts for RBAC demonstration
-if os.environ.get("RENDER"):
-    DEFAULT_USERS = []
-else:
+# Admin account is created only when credentials are configured
+# through environment variables.
+if os.environ.get("MICROGRID_ADMIN_USERNAME") and os.environ.get("MICROGRID_ADMIN_PASSWORD"):
     DEFAULT_USERS = [
-        ("admin", "Admin@123", "admin"),
-        ("operator", "Operator@123", "operator"),
-        ("viewer", "Viewer@123", "viewer"),
+        (
+            os.environ["MICROGRID_ADMIN_USERNAME"],
+            os.environ["MICROGRID_ADMIN_PASSWORD"],
+            "admin",
+        ),
     ]
+else:
+    DEFAULT_USERS = []
