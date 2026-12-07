@@ -3,333 +3,802 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Microgrid Cyber-Physical Security Dashboard</title>
+  <title>GridShield SCADA — Microgrid Security &amp; Smart Controller</title>
   <link rel="stylesheet" href="/static/css/style.css" />
 </head>
 <body>
   <!-- Login View -->
   <section id="login-view" class="login-wrapper">
     <div class="login-card">
-      <div class="brand-badge">SCADA + ML SECURITY</div>
-      <h1>Microgrid Security Monitor</h1>
-      <p class="subtitle">
-        Real-time solar, battery &amp; load telemetry protected by SHA-256 integrity checks,
-        input validation, Isolation Forest ML, and JWT RBAC.
-      </p>
+      <div class="login-brand">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
+            <path d="M13 7l-3 5h4l-3 5"/>
+          </svg>
+        </span>
+        <div>
+          <div class="brand-kicker">GRIDSHIELD SCADA</div>
+          <h1>Microgrid Security Platform</h1>
+        </div>
+      </div>
 
-      <form id="login-form" class="login-form">
-        <label for="username">Username</label>
-        <input id="username" name="username" type="text" placeholder="Enter username" autocomplete="username" required />
+      <form id="login-form" class="login-form" autocomplete="on">
+        <div class="field-group">
+          <label for="username">Username</label>
+          <input id="username" name="username" type="text" placeholder="Username" autocomplete="username" required />
+        </div>
 
-        <label for="password">Password</label>
-        <input id="password" name="password" type="password" placeholder="Enter password" autocomplete="current-password" required />
+        <div class="field-group">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" placeholder="Password" autocomplete="current-password" required />
+        </div>
 
-        <div id="login-error" class="error-box hidden"></div>
-        <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+        <div id="login-error" class="alert-inline alert-danger hidden" role="alert"></div>
+
+        <button type="submit" id="btn-login" class="btn btn-primary btn-full">Sign In</button>
       </form>
 
-      <div class="demo-accounts">
-        <p class="demo-title">Demo RBAC Accounts (click to auto-fill):</p>
-        <div class="demo-buttons">
-          <button type="button" class="btn btn-outline btn-sm demo-fill" data-user="admin" data-pass="Admin@123">
-            Admin (Full Control)
-          </button>
-          <button type="button" class="btn btn-outline btn-sm demo-fill" data-user="operator" data-pass="Operator@123">
-            Operator (Logs &amp; Ack)
-          </button>
-          <button type="button" class="btn btn-outline btn-sm demo-fill" data-user="viewer" data-pass="Viewer@123">
-            Viewer (Read-Only)
-          </button>
-        </div>
+      <div class="login-meta">
+        <span>JWT RBAC</span>
+        <span>SHA-256</span>
+        <span>MQTT</span>
+        <span>Isolation Forest</span>
       </div>
     </div>
   </section>
 
-  <!-- Main Dashboard View -->
-  <div id="dashboard-view" class="dashboard hidden">
-    <header class="topbar">
-      <div class="topbar-left">
-        <div class="logo-dot"></div>
-        <div>
-          <h1 class="topbar-title">Microgrid Security Dashboard</h1>
-          <p class="topbar-sub">Mosquitto MQTT &bull; Isolation Forest &bull; SHA-256 &bull; SQLite</p>
+  <!-- Main Engineering Dashboard Shell -->
+  <div id="dashboard-view" class="app-shell hidden">
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+    <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-header">
+        <div class="sidebar-brand">
+          <span class="brand-icon brand-icon-sm" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/>
+              <path d="M13 7l-3 5h4l-3 5"/>
+            </svg>
+          </span>
+          <div>
+            <span class="sidebar-title">GridShield</span>
+            <span class="sidebar-sub">Microgrid SCADA</span>
+          </div>
+        </div>
+        <button id="btn-close-sidebar" class="icon-btn mobile-only" aria-label="Close navigation">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav">
+        <div class="nav-group-label">Monitoring</div>
+        <button type="button" class="nav-item active" data-view="overview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span>System Overview</span>
+        </button>
+        <button type="button" class="nav-item" data-view="solar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          <span>Solar Energy</span>
+        </button>
+        <button type="button" class="nav-item" data-view="battery">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="7" width="18" height="10" rx="2"/><path d="M22 11v2"/><path d="M7 10v4M11 10v4"/></svg>
+          <span>Battery Status</span>
+        </button>
+        <button type="button" class="nav-item" data-view="load">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          <span>Load Monitoring</span>
+        </button>
+        <button type="button" class="nav-item" data-view="grid">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2v20M5 7h14M7 13h10M4 21h16M8 2l-3 19M16 2l3 19"/></svg>
+          <span>Grid Status</span>
+        </button>
+
+        <div class="nav-group-label">Security &amp; Control</div>
+        <button type="button" class="nav-item" data-view="ml">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+          <span>AI/ML Anomaly Detection</span>
+        </button>
+        <button type="button" class="nav-item" data-view="alerts">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+          <span>Cybersecurity Alerts</span>
+          <span id="nav-alert-count" class="nav-badge hidden">0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="controller">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/><path d="M9 12l2 2 4-4"/></svg>
+          <span>Controller Status</span>
+        </button>
+        <button type="button" class="nav-item" data-view="logs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8M8 9h2"/></svg>
+          <span>Security Logs</span>
+        </button>
+
+        <div id="admin-nav-group" class="hidden">
+          <div class="nav-group-label">Administration</div>
+          <button type="button" class="nav-item" data-view="attack-lab">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 3h6M10 3v5l-5 9a2 2 0 001.72 3h10.56A2 2 0 0019 17l-5-9V3"/></svg>
+            <span>Attack Lab</span>
+          </button>
+          <button type="button" class="nav-item" data-view="users">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>
+            <span>User Management</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-card">
+          <div class="user-meta">
+            <strong id="sidebar-username">-</strong>
+            <span id="sidebar-role" class="role-badge">-</span>
+          </div>
+          <button id="btn-logout" class="btn btn-outline btn-xs" type="button">Logout</button>
         </div>
       </div>
+    </aside>
 
-      <div class="topbar-status">
-        <span id="pill-mqtt" class="status-pill pill-warn">MQTT: Checking...</span>
-        <span id="pill-sse" class="status-pill pill-warn">Stream: Connecting...</span>
-        <span id="pill-ml" class="status-pill pill-ok">ML: Isolation Forest</span>
-        <span id="pill-user" class="status-pill pill-role">User: -</span>
-        <button id="btn-logout" class="btn btn-outline btn-sm">Logout</button>
-      </div>
-    </header>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-open-sidebar" class="icon-btn mobile-only" aria-label="Open navigation">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+          </button>
+          <div>
+            <h2 id="page-title" class="page-title">System Overview</h2>
+          </div>
+        </div>
 
-    <!-- Live Critical/High Alert Toast Banner -->
-    <div id="live-alert-banner" class="alert-banner hidden" role="alert">
-      <div class="alert-banner-content">
-        <strong id="banner-title">SECURITY ALERT</strong>
-        <span id="banner-message"></span>
+        <div class="topbar-pills">
+          <span id="pill-mqtt" class="status-pill pill-warn">MQTT: Checking</span>
+          <span id="pill-sse" class="status-pill pill-warn">Stream: Connecting</span>
+          <span id="pill-ctrl" class="status-pill pill-ok">Mode: AUTO_GRID</span>
+          <span id="pill-alerts" class="status-pill pill-neutral">Alerts: 0</span>
+        </div>
+      </header>
+
+      <div id="live-alert-banner" class="alert-banner hidden" role="alert">
+        <div class="alert-banner-content">
+          <span id="banner-severity" class="badge badge-critical">CRITICAL</span>
+          <strong id="banner-title">SECURITY ALERT</strong>
+          <span id="banner-message"></span>
+        </div>
+        <button id="banner-dismiss" class="btn btn-outline btn-xs" type="button">Dismiss</button>
       </div>
-      <button id="banner-dismiss" class="btn btn-sm btn-outline">Dismiss</button>
+
+      <main class="content-area">
+        <!-- 1. SYSTEM OVERVIEW -->
+        <section id="view-overview" class="view-section">
+          <div class="kpi-grid kpi-grid-4">
+            <article class="card kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Solar Power</span>
+                <span class="tag tag-amber">PV</span>
+              </div>
+              <div class="kpi-value"><span id="ov-solar">--</span> <small>kW</small></div>
+              <div class="kpi-sub" id="ov-solar-ts">Awaiting telemetry</div>
+            </article>
+
+            <article class="card kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Battery SoC</span>
+                <span class="tag tag-green" id="ov-bat-tag">STANDBY</span>
+              </div>
+              <div class="kpi-value"><span id="ov-battery">--</span> <small>%</small></div>
+              <div class="progress-track"><div id="ov-battery-bar" class="progress-fill"></div></div>
+            </article>
+
+            <article class="card kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Load Power</span>
+                <span class="tag tag-cyan">DEMAND</span>
+              </div>
+              <div class="kpi-value"><span id="ov-load">--</span> <small>kW</small></div>
+              <div class="kpi-sub" id="ov-net-power">Net: -- kW</div>
+            </article>
+
+            <article class="card kpi-card">
+              <div class="kpi-top">
+                <span class="kpi-label">Grid Status</span>
+                <span class="tag tag-green" id="ov-grid-badge">BALANCED</span>
+              </div>
+              <div class="kpi-value"><span id="ov-grid-kw">0.00</span> <small>kW</small></div>
+              <div class="kpi-sub" id="ov-grid-mode">Mode: AUTO_GRID</div>
+            </article>
+          </div>
+
+          <div class="health-strip">
+            <div class="health-item">
+              <span class="health-label">System Health</span>
+              <strong id="ov-health-status" class="text-ok">Checking</strong>
+            </div>
+            <div class="health-item">
+              <span class="health-label">ML Detector</span>
+              <strong id="ov-ml-status">Isolation Forest</strong>
+            </div>
+            <div class="health-item">
+              <span class="health-label">Quarantine</span>
+              <strong id="ov-quarantine" class="text-ok">CLEAR</strong>
+            </div>
+            <div class="health-item">
+              <span class="health-label">Active Alerts</span>
+              <strong id="ov-open-alerts">0</strong>
+            </div>
+            <div class="health-item">
+              <span class="health-label">Readings</span>
+              <strong id="ov-reading-counts">0 Normal / 0 Blocked</strong>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Real-Time Power Flow</h3>
+                  <span class="card-meta">Solar Generation vs. Load Demand (kW)</span>
+                </div>
+                <div class="legend">
+                  <span class="legend-dot"><i class="dot-amber"></i>Solar</span>
+                  <span class="legend-dot"><i class="dot-cyan"></i>Load</span>
+                  <span class="legend-dot"><i class="dot-red"></i>Alert</span>
+                </div>
+              </div>
+              <div class="chart-box">
+                <canvas id="chart-power-flow"></canvas>
+                <div id="tooltip-power" class="chart-tooltip hidden"></div>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <div>
+                  <h3>Battery State of Charge</h3>
+                  <span class="card-meta">Storage Level (0–100%)</span>
+                </div>
+                <div class="legend">
+                  <span class="legend-dot"><i class="dot-green"></i>SoC %</span>
+                  <span class="legend-dot"><i class="dot-red"></i>Alert</span>
+                </div>
+              </div>
+              <div class="chart-box">
+                <canvas id="chart-battery-soc"></canvas>
+                <div id="tooltip-battery" class="chart-tooltip hidden"></div>
+              </div>
+            </article>
+          </div>
+
+          <div class="grid-2">
+            <article class="card">
+              <div class="card-head">
+                <h3>Recent Telemetry</h3>
+                <button class="btn btn-outline btn-xs refresh-readings-btn" type="button">Refresh</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Solar</th>
+                      <th>Battery</th>
+                      <th>Load</th>
+                      <th>SHA-256</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ov-readings-body">
+                    <tr><td colspan="6" class="empty-cell">Waiting for telemetry</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <h3>Recent Security Events</h3>
+                <button class="btn btn-outline btn-xs refresh-alerts-btn" type="button">Refresh</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Severity</th>
+                      <th>Event</th>
+                      <th>Message</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ov-alerts-body">
+                    <tr><td colspan="4" class="empty-cell">No security events</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 2. SOLAR ENERGY -->
+        <section id="view-solar" class="view-section hidden">
+          <div class="kpi-grid kpi-grid-4">
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Solar Power</span><span class="tag tag-amber">LIVE</span></div>
+              <div class="kpi-value"><span id="sol-power">--</span> <small>kW</small></div>
+              <div class="kpi-sub" id="sol-updated">--</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Window Peak</span><span class="tag tag-neutral">MAX</span></div>
+              <div class="kpi-value"><span id="sol-peak">--</span> <small>kW</small></div>
+              <div class="kpi-sub">Recent valid readings</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Window Average</span><span class="tag tag-neutral">AVG</span></div>
+              <div class="kpi-value"><span id="sol-avg">--</span> <small>kW</small></div>
+              <div class="kpi-sub">Verified PV output</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Panel Health</span><span id="sol-health-tag" class="tag tag-green">NOMINAL</span></div>
+              <div class="kpi-value kpi-value-sm" id="sol-health-text">Generating</div>
+              <div class="kpi-sub">Power telemetry active</div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h3>Solar Generation History</h3>
+                <span class="card-meta">PV Output (kW)</span>
+              </div>
+            </div>
+            <div class="chart-box chart-box-lg">
+              <canvas id="chart-solar-detail"></canvas>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head"><h3>Solar Telemetry History</h3></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Time</th><th>Solar (kW)</th><th>Net Power (kW)</th><th>Integrity</th><th>Status</th></tr>
+                </thead>
+                <tbody id="sol-table-body">
+                  <tr><td colspan="5" class="empty-cell">No readings</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 3. BATTERY STATUS -->
+        <section id="view-battery" class="view-section hidden">
+          <div class="kpi-grid kpi-grid-4">
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">State of Charge</span><span class="tag tag-green">SoC</span></div>
+              <div class="kpi-value"><span id="bat-soc">--</span> <small>%</small></div>
+              <div class="progress-track"><div id="bat-bar" class="progress-fill"></div></div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Dispatch Status</span><span id="bat-action-tag" class="tag tag-neutral">STANDBY</span></div>
+              <div class="kpi-value kpi-value-sm" id="bat-action">STANDBY</div>
+              <div class="kpi-sub" id="bat-power">0.00 kW</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Operating Status</span><span id="bat-op-tag" class="tag tag-green">NORMAL</span></div>
+              <div class="kpi-value kpi-value-sm" id="bat-op-status">Active</div>
+              <div class="kpi-sub">Limits: 20% – 95% SoC</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Max Dispatch Rate</span><span class="tag tag-neutral">RATED</span></div>
+              <div class="kpi-value">4.00 <small>kW</small></div>
+              <div class="kpi-sub">Charge / Discharge cap</div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h3>Battery SoC History</h3>
+                <span class="card-meta">State of Charge (0–100%)</span>
+              </div>
+            </div>
+            <div class="chart-box chart-box-lg">
+              <canvas id="chart-battery-detail"></canvas>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head"><h3>Battery Dispatch Log</h3></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Time</th><th>Action</th><th>Power (kW)</th><th>Mode</th><th>Reason</th></tr>
+                </thead>
+                <tbody id="bat-table-body">
+                  <tr><td colspan="5" class="empty-cell">No dispatch actions</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 4. LOAD MONITORING -->
+        <section id="view-load" class="view-section hidden">
+          <div class="kpi-grid kpi-grid-4">
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Current Load</span><span class="tag tag-cyan">LIVE</span></div>
+              <div class="kpi-value"><span id="ld-current">--</span> <small>kW</small></div>
+              <div class="kpi-sub" id="ld-updated">--</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Net Balance</span><span class="tag tag-neutral">SOLAR - LOAD</span></div>
+              <div class="kpi-value"><span id="ld-net">--</span> <small>kW</small></div>
+              <div class="kpi-sub" id="ld-balance-dir">--</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Peak / Avg Load</span><span class="tag tag-neutral">WINDOW</span></div>
+              <div class="kpi-value"><span id="ld-peak">--</span> <small>kW</small></div>
+              <div class="kpi-sub" id="ld-avg">Avg: -- kW</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Window Energy</span><span class="tag tag-cyan">kWh</span></div>
+              <div class="kpi-value"><span id="ld-energy">--</span> <small>kWh</small></div>
+              <div class="kpi-sub">Integrated over recent samples</div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h3>Load Demand History</h3>
+                <span class="card-meta">Consumption (kW)</span>
+              </div>
+            </div>
+            <div class="chart-box chart-box-lg">
+              <canvas id="chart-load-detail"></canvas>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head"><h3>Load Telemetry Log</h3></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Time</th><th>Load (kW)</th><th>Solar (kW)</th><th>Net Power (kW)</th><th>Status</th></tr>
+                </thead>
+                <tbody id="ld-table-body">
+                  <tr><td colspan="5" class="empty-cell">No readings</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 5. GRID STATUS -->
+        <section id="view-grid" class="view-section hidden">
+          <div class="kpi-grid kpi-grid-4">
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Operating Mode</span><span id="grd-mode-tag" class="tag tag-green">AUTO_GRID</span></div>
+              <div class="kpi-value kpi-value-sm" id="grd-mode">AUTO_GRID</div>
+              <div class="kpi-sub">Controller policy</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Grid Exchange</span><span id="grd-action-tag" class="tag tag-neutral">BALANCED</span></div>
+              <div class="kpi-value"><span id="grd-kw">0.00</span> <small>kW</small></div>
+              <div class="kpi-sub" id="grd-direction">Balanced</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Connection Status</span><span id="grd-conn-tag" class="tag tag-green">ONLINE</span></div>
+              <div class="kpi-value kpi-value-sm" id="grd-conn">Grid Connected</div>
+              <div class="kpi-sub" id="grd-source">system</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Cyber Isolation</span><span id="grd-iso-tag" class="tag tag-green">CLEAR</span></div>
+              <div class="kpi-value kpi-value-sm" id="grd-iso">Permitted</div>
+              <div class="kpi-sub">Fail-safe interlock</div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h3>Grid Import / Export History</h3>
+                <span class="card-meta">Positive = Import (kW), Negative = Export (kW)</span>
+              </div>
+            </div>
+            <div class="chart-box chart-box-lg">
+              <canvas id="chart-grid-detail"></canvas>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head"><h3>Grid Exchange Log</h3></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Time</th><th>Mode</th><th>Grid Action</th><th>Exchange (kW)</th><th>Trigger</th></tr>
+                </thead>
+                <tbody id="grd-table-body">
+                  <tr><td colspan="5" class="empty-cell">No grid actions</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 6. AI/ML ANOMALY DETECTION -->
+        <section id="view-ml" class="view-section hidden">
+          <div class="kpi-grid kpi-grid-4">
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Latest Classification</span><span id="ml-status-tag" class="tag tag-green">NORMAL</span></div>
+              <div class="kpi-value kpi-value-sm" id="ml-latest-status">--</div>
+              <div class="kpi-sub" id="ml-latest-ts">Awaiting inference</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Anomaly Score</span><span class="tag tag-neutral">DECISION FN</span></div>
+              <div class="kpi-value"><span id="ml-latest-score">--</span></div>
+              <div class="kpi-sub">Negative = Anomaly</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Model Status</span><span id="ml-loaded-tag" class="tag tag-green">LOADED</span></div>
+              <div class="kpi-value kpi-value-sm" id="ml-model-rows">--</div>
+              <div class="kpi-sub" id="ml-trained-at">--</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Eval Performance</span><span class="tag tag-cyan">TEST SET</span></div>
+              <div class="kpi-value"><span id="ml-accuracy">--</span> <small>%</small></div>
+              <div class="kpi-sub" id="ml-prf">P: -- | R: -- | F1: --</div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h3>ML Anomaly Score History</h3>
+                <span class="card-meta">Isolation Forest decision_function (threshold = 0.00)</span>
+              </div>
+            </div>
+            <div class="chart-box chart-box-lg">
+              <canvas id="chart-ml-scores"></canvas>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head"><h3>Detection History</h3></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Time</th><th>Solar</th><th>Battery</th><th>Load</th><th>ML Score</th><th>Prediction</th></tr>
+                </thead>
+                <tbody id="ml-table-body">
+                  <tr><td colspan="6" class="empty-cell">No ML predictions</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 7. CYBERSECURITY ALERTS -->
+        <section id="view-alerts" class="view-section hidden">
+          <div class="kpi-grid kpi-grid-5">
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">FDI Blocks</span><span class="tag tag-amber">BOUNDS</span></div>
+              <div class="kpi-value" id="sec-fdi-count">0</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Replay Attacks</span><span class="tag tag-amber">REPLAY</span></div>
+              <div class="kpi-value" id="sec-replay-count">0</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Hash Failures</span><span class="tag tag-red">SHA-256</span></div>
+              <div class="kpi-value" id="sec-hash-count">0</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">ML Anomalies</span><span class="tag tag-red">ML</span></div>
+              <div class="kpi-value" id="sec-ml-count">0</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Auth / RBAC</span><span class="tag tag-cyan">ACCESS</span></div>
+              <div class="kpi-value" id="sec-auth-count">0</div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h3>Security Event Feed</h3>
+                <span class="card-meta" id="alerts-access-note">Live security events</span>
+              </div>
+              <button class="btn btn-outline btn-xs refresh-alerts-btn" type="button">Refresh</button>
+            </div>
+            <div class="table-wrap table-wrap-lg">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Time</th><th>Severity</th><th>Event Type</th><th>Description</th><th>Source</th><th>Status</th></tr>
+                </thead>
+                <tbody id="alerts-table-body">
+                  <tr><td colspan="6" class="empty-cell">No security alerts</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 8. CONTROLLER STATUS -->
+        <section id="view-controller" class="view-section hidden">
+          <div class="kpi-grid kpi-grid-4">
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Operating Mode</span><span id="ctrl-mode-tag" class="tag tag-green">AUTO_GRID</span></div>
+              <div class="kpi-value kpi-value-sm" id="ctrl-mode">AUTO_GRID</div>
+              <div class="kpi-sub" id="ctrl-source">system</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">SAFE_HOLD Status</span><span id="ctrl-safe-tag" class="tag tag-green">CLEAR</span></div>
+              <div class="kpi-value kpi-value-sm" id="ctrl-quarantine">CLEAR</div>
+              <div class="kpi-sub">Cyber interlock</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Battery Dispatch</span><span class="tag tag-neutral">ACTION</span></div>
+              <div class="kpi-value kpi-value-sm" id="ctrl-bat-action">STANDBY</div>
+              <div class="kpi-sub" id="ctrl-bat-kw">0.00 kW</div>
+            </article>
+            <article class="card kpi-card">
+              <div class="kpi-top"><span class="kpi-label">Grid Dispatch</span><span class="tag tag-neutral">ACTION</span></div>
+              <div class="kpi-value kpi-value-sm" id="ctrl-grd-action">BALANCED</div>
+              <div class="kpi-sub" id="ctrl-grd-kw">0.00 kW</div>
+            </article>
+          </div>
+
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h3>Controller Operations</h3>
+                <span class="card-meta" id="ctrl-reason">Waiting for verified telemetry</span>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-primary btn-sm ctrl-mode-btn" data-mode="AUTO_GRID">AUTO_GRID (Resume)</button>
+                <button type="button" class="btn btn-outline btn-sm ctrl-mode-btn" data-mode="ISLANDED">ISLANDED</button>
+              </div>
+            </div>
+            <div id="ctrl-feedback" class="alert-inline hidden"></div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h3>Controller Action History</h3>
+              <button id="btn-refresh-controller" class="btn btn-outline btn-xs" type="button">Refresh</button>
+            </div>
+            <div class="table-wrap table-wrap-lg">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Time</th><th>Mode</th><th>Battery</th><th>Grid</th><th>Input Status</th><th>Reason</th></tr>
+                </thead>
+                <tbody id="ctrl-actions-body">
+                  <tr><td colspan="6" class="empty-cell">No controller actions</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 9. SECURITY LOGS -->
+        <section id="view-logs" class="view-section hidden">
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h3>Forensic Security Logs</h3>
+                <span class="card-meta" id="logs-rbac-note">Audit trail</span>
+              </div>
+              <div class="filter-bar">
+                <select id="log-filter-severity" class="select-sm">
+                  <option value="">All Severities</option>
+                  <option value="CRITICAL">CRITICAL</option>
+                  <option value="HIGH">HIGH</option>
+                  <option value="MEDIUM">MEDIUM</option>
+                  <option value="LOW">LOW</option>
+                  <option value="INFO">INFO</option>
+                </select>
+                <select id="log-filter-type" class="select-sm">
+                  <option value="">All Event Types</option>
+                  <option value="HASH_TAMPERING">HASH_TAMPERING</option>
+                  <option value="REPLAY_ATTACK">REPLAY_ATTACK</option>
+                  <option value="FDI_VALIDATION_FAILED">FDI_VALIDATION_FAILED</option>
+                  <option value="ML_ANOMALY">ML_ANOMALY</option>
+                  <option value="AUTH_FAILURE">AUTH_FAILURE</option>
+                  <option value="RBAC_DENIED">RBAC_DENIED</option>
+                  <option value="AUTH_SUCCESS">AUTH_SUCCESS</option>
+                  <option value="CONTROLLER_MODE_CHANGE">CONTROLLER_MODE_CHANGE</option>
+                  <option value="USER_MANAGEMENT">USER_MANAGEMENT</option>
+                </select>
+                <label class="checkbox-inline">
+                  <input type="checkbox" id="log-filter-unack" />
+                  <span>Open only</span>
+                </label>
+                <button id="btn-refresh-logs" class="btn btn-outline btn-xs" type="button">Refresh</button>
+              </div>
+            </div>
+
+            <div class="table-wrap table-wrap-xl">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Timestamp</th><th>Event Type</th><th>Severity</th><th>Description</th><th>User / Source</th><th>Acknowledgement</th></tr>
+                </thead>
+                <tbody id="security-logs-body">
+                  <tr><td colspan="6" class="empty-cell">No logs</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 10. ATTACK LAB (ADMIN ONLY) -->
+        <section id="view-attack-lab" class="view-section hidden">
+          <article class="card">
+            <div class="card-head">
+              <div>
+                <h3>MQTT Telemetry Simulator</h3>
+                <span class="card-meta" id="auto-sim-label">Checking status</span>
+              </div>
+              <button id="btn-toggle-auto" class="btn btn-outline btn-sm" type="button">Toggle Auto-Telemetry</button>
+            </div>
+
+            <div class="attack-grid">
+              <button type="button" class="btn btn-success sim-btn" data-mode="normal">Normal Reading</button>
+              <button type="button" class="btn btn-warning sim-btn" data-mode="fdi">FDI Attack (Out-of-Range)</button>
+              <button type="button" class="btn btn-danger sim-btn" data-mode="hash_tamper">SHA-256 Hash Tamper</button>
+              <button type="button" class="btn btn-accent sim-btn" data-mode="ml_anomaly">ML Anomaly Payload</button>
+              <button type="button" class="btn btn-outline sim-btn" data-mode="replay">Replay (Stale Timestamp)</button>
+              <button type="button" class="btn btn-outline sim-btn" data-mode="replay_duplicate">Replay (Duplicate Packet)</button>
+            </div>
+
+            <div id="sim-feedback" class="alert-inline sim-feedback hidden"></div>
+          </article>
+        </section>
+
+        <!-- 11. USER MANAGEMENT (ADMIN ONLY) -->
+        <section id="view-users" class="view-section hidden">
+          <div class="grid-2-narrow">
+            <article class="card">
+              <div class="card-head"><h3>Create User Account</h3></div>
+              <form id="create-user-form" class="stack-form">
+                <div class="field-group">
+                  <label for="new-username">Username</label>
+                  <input id="new-username" type="text" minlength="2" required placeholder="e.g. operator_2" />
+                </div>
+                <div class="field-group">
+                  <label for="new-password">Password</label>
+                  <input id="new-password" type="password" minlength="6" required placeholder="Minimum 6 characters" />
+                </div>
+                <div class="field-group">
+                  <label for="new-role">Role</label>
+                  <select id="new-role">
+                    <option value="operator">operator</option>
+                    <option value="viewer">viewer</option>
+                    <option value="admin">admin</option>
+                  </select>
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm">Create Account</button>
+              </form>
+              <div id="user-mgmt-feedback" class="alert-inline hidden"></div>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <h3>RBAC Accounts</h3>
+                <button id="btn-refresh-users" class="btn btn-outline btn-xs" type="button">Refresh</button>
+              </div>
+              <div class="table-wrap table-wrap-lg">
+                <table class="data-table">
+                  <thead>
+                    <tr><th>ID</th><th>Username</th><th>Role</th><th>New Password</th><th>Actions</th></tr>
+                  </thead>
+                  <tbody id="users-table-body">
+                    <tr><td colspan="5" class="empty-cell">Loading users</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+        </section>
+      </main>
     </div>
-
-    <main class="main-content">
-      <!-- KPI Cards -->
-      <section class="kpi-grid">
-        <article class="card kpi-card">
-          <div class="kpi-header">
-            <span class="kpi-label">Solar Generation</span>
-            <span class="kpi-tag solar-tag">PV Array</span>
-          </div>
-          <div class="kpi-value"><span id="kpi-solar">--</span> <small>kW</small></div>
-          <div class="kpi-foot" id="kpi-solar-foot">Waiting for telemetry...</div>
-        </article>
-
-        <article class="card kpi-card">
-          <div class="kpi-header">
-            <span class="kpi-label">Battery Storage</span>
-            <span class="kpi-tag battery-tag">SoC</span>
-          </div>
-          <div class="kpi-value"><span id="kpi-battery">--</span> <small>%</small></div>
-          <div class="progress-track">
-            <div id="battery-bar" class="progress-fill" style="width: 0%;"></div>
-          </div>
-        </article>
-
-        <article class="card kpi-card">
-          <div class="kpi-header">
-            <span class="kpi-label">Load Demand</span>
-            <span class="kpi-tag load-tag">Grid Load</span>
-          </div>
-          <div class="kpi-value"><span id="kpi-load">--</span> <small>kW</small></div>
-          <div class="kpi-foot" id="kpi-net-foot">Net Power: -- kW</div>
-        </article>
-
-        <article class="card kpi-card">
-          <div class="kpi-header">
-            <span class="kpi-label">Security Posture</span>
-            <span id="posture-badge" class="kpi-tag ok-tag">SECURE</span>
-          </div>
-          <div class="kpi-value"><span id="kpi-open-alerts">0</span> <small>Open Alerts</small></div>
-          <div class="kpi-foot" id="kpi-stats-foot">
-            Normal: 0 &bull; ML: 0 &bull; Tamper: 0 &bull; FDI: 0
-          </div>
-        </article>
-      </section>
-
-      <!-- Chart + Cybersecurity Demo Controls -->
-      <section class="middle-grid">
-        <article class="card chart-card">
-          <div class="card-header">
-            <div>
-              <h2>Live Microgrid Telemetry</h2>
-              <p class="card-sub">Solar (kW), Load (kW), and Battery (%) — anomalies highlighted</p>
-            </div>
-            <div class="chart-legend">
-              <span class="legend-item"><i class="dot dot-solar"></i>Solar (kW)</span>
-              <span class="legend-item"><i class="dot dot-load"></i>Load (kW)</span>
-              <span class="legend-item"><i class="dot dot-battery"></i>Battery (%)</span>
-              <span class="legend-item"><i class="dot dot-anomaly"></i>Alert/Anomaly</span>
-            </div>
-          </div>
-          <div class="canvas-wrap">
-            <canvas id="telemetry-chart"></canvas>
-            <div id="chart-tooltip" class="chart-tooltip hidden"></div>
-          </div>
-        </article>
-
-        <article class="card controls-card">
-          <div class="card-header">
-            <div>
-              <h2>Cybersecurity &amp; Attack Lab</h2>
-              <p class="card-sub">Test MQTT defenses end-to-end (Admin required for simulations)</p>
-            </div>
-          </div>
-
-          <div class="sim-toggle-row">
-            <div>
-              <strong>Auto-Telemetry (MQTT)</strong>
-              <p class="muted" id="auto-sim-label">Checking status...</p>
-            </div>
-            <button id="btn-toggle-auto" class="btn btn-outline btn-sm">Toggle</button>
-          </div>
-
-          <div class="sim-actions">
-            <button class="btn btn-success sim-btn" data-mode="normal">
-              Publish Normal Reading
-            </button>
-            <button class="btn btn-warning sim-btn" data-mode="fdi">
-              Simulate FDI (Out-of-Range)
-            </button>
-            <button class="btn btn-danger sim-btn" data-mode="hash_tamper">
-              Simulate Hash Tampering
-            </button>
-            <button class="btn btn-accent sim-btn" data-mode="ml_anomaly">
-              Simulate ML Anomaly
-            </button>
-            <button class="btn btn-outline sim-btn" data-mode="replay">
-              Simulate Replay Attack (Stale)
-            </button>
-          </div>
-
-          <div id="sim-feedback" class="feedback-box hidden"></div>
-
-          <div class="rbac-info-box">
-            <strong>Your RBAC Permissions (<span id="rbac-role-name">-</span>):</strong>
-            <ul id="rbac-perm-list"></ul>
-          </div>
-        </article>
-      </section>
-
-      <!-- Smart Controller & ML Metrics -->
-      <section class="controller-grid">
-        <article class="card controller-card">
-          <div class="card-header">
-            <div>
-              <h2>Grid-Connected Smart Controller</h2>
-              <p class="card-sub">Automated battery dispatch, grid import/export, and cyber-quarantine</p>
-            </div>
-            <span id="ctrl-mode-badge" class="kpi-tag ok-tag">AUTO_GRID</span>
-          </div>
-
-          <div class="ctrl-metrics">
-            <div class="ctrl-box">
-              <span class="ctrl-box-label">Battery Dispatch</span>
-              <strong id="ctrl-battery-action">STANDBY</strong>
-              <span id="ctrl-battery-kw" class="muted">0.00 kW</span>
-            </div>
-            <div class="ctrl-box">
-              <span class="ctrl-box-label">Utility Grid Exchange</span>
-              <strong id="ctrl-grid-action">BALANCED</strong>
-              <span id="ctrl-grid-kw" class="muted">0.00 kW</span>
-            </div>
-            <div class="ctrl-box">
-              <span class="ctrl-box-label">Cyber Quarantine</span>
-              <strong id="ctrl-quarantine">CLEAR</strong>
-              <span id="ctrl-source" class="muted">Verified telemetry</span>
-            </div>
-          </div>
-
-          <div id="ctrl-reason" class="ctrl-reason">Waiting for verified telemetry...</div>
-
-          <div class="ctrl-actions">
-            <button class="btn btn-primary btn-sm ctrl-mode-btn" data-mode="AUTO_GRID">
-              Auto Grid (Resume)
-            </button>
-            <button class="btn btn-outline btn-sm ctrl-mode-btn" data-mode="ISLANDED">
-              Island Microgrid
-            </button>
-          </div>
-          <div id="ctrl-feedback" class="feedback-box hidden"></div>
-        </article>
-
-        <article class="card controller-log-card">
-          <div class="card-header">
-            <div>
-              <h2>Controller Decisions &amp; Isolation Forest Metrics</h2>
-              <p class="card-sub">Recent dispatch history and offline ML model evaluation</p>
-            </div>
-            <button id="btn-refresh-controller" class="btn btn-outline btn-sm">Refresh</button>
-          </div>
-
-          <div id="ml-metrics-row" class="ml-stats-row">
-            <div class="ml-stat-chip"><span>Accuracy</span><strong id="ml-acc">--</strong></div>
-            <div class="ml-stat-chip"><span>Precision</span><strong id="ml-prec">--</strong></div>
-            <div class="ml-stat-chip"><span>Recall</span><strong id="ml-rec">--</strong></div>
-            <div class="ml-stat-chip"><span>F1 Score</span><strong id="ml-f1">--</strong></div>
-          </div>
-
-          <div class="table-scroll table-scroll-sm">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Mode</th>
-                  <th>Battery</th>
-                  <th>Grid</th>
-                  <th>Input</th>
-                </tr>
-              </thead>
-              <tbody id="controller-actions-body">
-                <tr><td colspan="5" class="empty-cell">No controller actions yet.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </article>
-      </section>
-
-      <!-- Security Logs & Readings Tables -->
-      <section class="tables-grid">
-        <article class="card table-card">
-          <div class="card-header">
-            <div>
-              <h2>Real-Time Security Alerts &amp; Logs</h2>
-              <p class="card-sub">Integrity failures, FDI blocks, ML anomalies, and RBAC events</p>
-            </div>
-            <div class="filter-row">
-              <select id="log-filter-severity" class="select-sm">
-                <option value="">All Severities</option>
-                <option value="CRITICAL">CRITICAL</option>
-                <option value="HIGH">HIGH</option>
-                <option value="MEDIUM">MEDIUM</option>
-                <option value="LOW">LOW</option>
-                <option value="INFO">INFO</option>
-              </select>
-              <label class="checkbox-sm">
-                <input type="checkbox" id="log-filter-unack" /> Open only
-              </label>
-              <button id="btn-refresh-logs" class="btn btn-outline btn-sm">Refresh</button>
-            </div>
-          </div>
-          <div id="logs-rbac-notice" class="notice-box hidden"></div>
-          <div class="table-scroll">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Severity</th>
-                  <th>Event</th>
-                  <th>Message</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody id="security-logs-body">
-                <tr><td colspan="5" class="empty-cell">No security events yet.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </article>
-
-        <article class="card table-card">
-          <div class="card-header">
-            <div>
-              <h2>Recent MQTT Sensor Readings</h2>
-              <p class="card-sub">Stored in SQLite with SHA-256 &amp; Isolation Forest results</p>
-            </div>
-            <button id="btn-refresh-readings" class="btn btn-outline btn-sm">Refresh</button>
-          </div>
-          <div class="table-scroll">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Solar</th>
-                  <th>Battery</th>
-                  <th>Load</th>
-                  <th>SHA-256</th>
-                  <th>ML Score</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody id="readings-body">
-                <tr><td colspan="7" class="empty-cell">Waiting for readings...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </article>
-      </section>
-    </main>
   </div>
 
   <script src="/static/js/app.js"></script>

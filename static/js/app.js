@@ -2,21 +2,41 @@
   const TOKEN_KEY = "microgrid_jwt_token";
   const USER_KEY = "microgrid_user";
 
+  const VIEW_TITLES = {
+    overview: "System Overview",
+    solar: "Solar Energy",
+    battery: "Battery Status",
+    load: "Load Monitoring",
+    grid: "Grid Status",
+    ml: "AI/ML Anomaly Detection",
+    alerts: "Cybersecurity Alerts",
+    controller: "Controller Status",
+    logs: "Security Logs",
+    "attack-lab": "Attack Lab",
+    users: "User Management",
+  };
+
   const state = {
     token: localStorage.getItem(TOKEN_KEY),
     user: JSON.parse(localStorage.getItem(USER_KEY) || "null"),
+    activeView: "overview",
     readings: [],
+    actions: [],
+    alerts: [],
+    logs: [],
+    users: [],
+    summary: null,
+    mlMetrics: null,
     eventSource: null,
-    chartPoints: [],
+    hoverMaps: {},
   };
 
-  // DOM helpers
   const $ = (id) => document.getElementById(id);
 
   function formatTime(iso) {
     if (!iso) return "-";
     const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
+    if (Number.isNaN(d.getTime())) return String(iso);
     return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
 
@@ -24,6 +44,24 @@
     const div = document.createElement("div");
     div.textContent = text == null ? "" : String(text);
     return div.innerHTML;
+  }
+
+  function statusBadgeClass(status) {
+    if (status === "NORMAL") return "badge-normal";
+    if (status === "MANUAL_OVERRIDE") return "badge-low";
+    if (status === "ML_ANOMALY") return "badge-anomaly";
+    if (status === "REPLAY_ATTACK") return "badge-replay";
+    if (status === "INVALID_DATA") return "badge-invalid";
+    return "badge-tampered";
+  }
+
+  function severityBadgeClass(sev) {
+    const s = (sev || "").toLowerCase();
+    if (s === "critical") return "badge-critical";
+    if (s === "high") return "badge-high";
+    if (s === "medium") return "badge-medium";
+    if (s === "low") return "badge-low";
+    return "badge-info";
   }
 
   async function apiFetch(path, options = {}) {
@@ -45,22 +83,24 @@
     return data;
   }
 
-  // Auth & RBAC UI
+  // Auth & Navigation
   function showLogin(message = "") {
     $("login-view").classList.remove("hidden");
     $("dashboard-view").classList.add("hidden");
+    const errBox = $("login-error");
     if (message) {
-      $("login-error").textContent = message;
-      $("login-error").classList.remove("hidden");
+      errBox.textContent = message;
+      errBox.classList.remove("hidden");
     } else {
-      $("login-error").classList.add("hidden");
+      errBox.classList.add("hidden");
     }
   }
 
   function showDashboard() {
     $("login-view").classList.add("hidden");
     $("dashboard-view").classList.remove("hidden");
-    renderRolePermissions();
+    applyRoleUI();
+    switchView("overview");
     loadInitialData();
     connectStream();
   }
@@ -77,101 +117,155 @@
     showLogin();
   }
 
-  function renderRolePermissions() {
+  function applyRoleUI() {
     const role = state.user?.role || "viewer";
     const username = state.user?.username || "-";
-    $("pill-user").textContent = `${username} (${role})`;
-    $("rbac-role-name").textContent = role.toUpperCase();
+    $("sidebar-username").textContent = username;
+    $("sidebar-role").textContent = role.toUpperCase();
 
-    const permsByRole = {
-      admin: [
-        "View live telemetry, charts & recent alerts",
-        "Inspect full forensic security logs & acknowledge alerts",
-        "Switch Smart Controller mode (Auto Grid / Islanded / Reset Safe Hold)",
-        "Trigger simulated FDI, SHA-256 tamper, ML anomaly & replay tests",
-        "Start/stop background MQTT auto-telemetry",
-      ],
-      operator: [
-        "View live telemetry, charts & recent alerts",
-        "Inspect full forensic security logs & acknowledge alerts",
-        "Switch Smart Controller mode (Auto Grid / Islanded / Reset Safe Hold)",
-        "Attack simulations blocked by RBAC (Admin only)",
-      ],
-      viewer: [
-        "View live telemetry, charts, Smart Controller status & summary alerts",
-        "Forensic security log filtering & acknowledgement blocked by RBAC",
-        "Controller mode changes & attack simulations blocked by RBAC",
-      ],
-    };
+    const adminGroup = $("admin-nav-group");
+    if (role === "admin") {
+      adminGroup.classList.remove("hidden");
+    } else {
+      adminGroup.classList.add("hidden");
+    }
 
-    const list = $("rbac-perm-list");
-    list.innerHTML = (permsByRole[role] || [])
-      .map((item) => `<li>${escapeHtml(item)}</li>`)
-      .join("");
+    const canOperate = role === "admin" || role === "operator";
+    document.querySelectorAll(".ctrl-mode-btn").forEach((btn) => {
+      btn.disabled = !canOperate;
+    });
+
+    $("log-filter-severity").disabled = !canOperate;
+    $("log-filter-type").disabled = !canOperate;
+    $("log-filter-unack").disabled = !canOperate;
+    $("logs-rbac-note").textContent = canOperate
+      ? "Forensic audit trail (Acknowledge & filter enabled)"
+      : "Read-only alert feed (Viewer)";
+    $("alerts-access-note").textContent = canOperate
+      ? "Real-time security alerts with acknowledgement"
+      : "Real-time security alerts (Read-only)";
   }
 
-  // Data loading
+  function switchView(viewId) {
+    const role = state.user?.role || "viewer";
+    if ((viewId === "attack-lab" || viewId === "users") && role !== "admin") {
+      viewId = "overview";
+    }
+    state.activeView = viewId;
+    $("page-title").textContent = VIEW_TITLES[viewId] || "Dashboard";
+
+    document.querySelectorAll(".nav-item").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.view === viewId);
+    });
+    document.querySelectorAll(".view-section").forEach((sec) => {
+      sec.classList.toggle("hidden", sec.id !== `view-${viewId}`);
+    });
+
+    closeMobileSidebar();
+    if (viewId === "users" && role === "admin") {
+      refreshUsers();
+    }
+    requestAnimationFrame(drawActiveCharts);
+  }
+
+  function closeMobileSidebar() {
+    $("sidebar").classList.remove("open");
+    $("sidebar-backdrop").classList.add("hidden");
+  }
+
+  // Data Loading
   async function loadInitialData() {
-    await Promise.all([
+    const tasks = [
       refreshSummary(),
       refreshReadings(),
-      refreshSecurityLogs(),
       refreshControllerStatus(),
-    ]);
+      refreshAlertsAndLogs(),
+    ];
+    if (state.user?.role === "admin") {
+      tasks.push(refreshUsers());
+    }
+    await Promise.all(tasks);
   }
 
   async function refreshSummary() {
     try {
       const data = await apiFetch("/api/dashboard/summary");
-      updateSummaryUI(data);
+      state.summary = data;
+      state.mlMetrics = data.ml_info?.metrics || null;
+      renderSummary();
     } catch (err) {
-      console.error("Summary error:", err);
+      console.error("Summary fetch failed:", err);
     }
   }
 
   async function refreshReadings() {
     try {
-      const data = await apiFetch("/api/readings?limit=40");
+      const data = await apiFetch("/api/readings?limit=60");
       state.readings = data.readings || [];
-      renderReadingsTable();
-      drawChart();
+      renderReadingsViews();
+      drawActiveCharts();
     } catch (err) {
-      console.error("Readings error:", err);
+      console.error("Readings fetch failed:", err);
     }
   }
 
-  async function refreshSecurityLogs() {
-    const notice = $("logs-rbac-notice");
-    const role = state.user?.role;
-    const severity = $("log-filter-severity").value;
-    const unack = $("log-filter-unack").checked;
-
+  async function refreshControllerStatus() {
     try {
-      if (role === "viewer") {
-        notice.textContent = "Viewer role has read-only live alert visibility. Operator or Admin role is required for forensic filtering & alert acknowledgement.";
-        notice.classList.remove("hidden");
-        const data = await apiFetch("/api/alerts/recent?limit=20");
-        renderSecurityLogsTable(data.alerts || [], true);
-        return;
+      const data = await apiFetch("/api/controller/status?limit=30");
+      state.actions = data.actions || [];
+      renderControllerViews(data.status);
+      drawActiveCharts();
+    } catch (err) {
+      console.error("Controller status fetch failed:", err);
+    }
+  }
+
+  async function refreshAlertsAndLogs() {
+    const role = state.user?.role;
+    try {
+      const recentData = await apiFetch("/api/alerts/recent?limit=30");
+      state.alerts = recentData.alerts || [];
+
+      if (role === "admin" || role === "operator") {
+        const params = new URLSearchParams({ limit: "100" });
+        const sev = $("log-filter-severity").value;
+        const evtType = $("log-filter-type").value;
+        const unack = $("log-filter-unack").checked;
+        if (sev) params.set("severity", sev);
+        if (evtType) params.set("event_type", evtType);
+        if (unack) params.set("unacknowledged", "true");
+        const logsData = await apiFetch(`/api/security-logs?${params.toString()}`);
+        state.logs = logsData.logs || [];
+      } else {
+        state.logs = state.alerts;
       }
 
-      notice.classList.add("hidden");
-      const params = new URLSearchParams({ limit: "60" });
-      if (severity) params.set("severity", severity);
-      if (unack) params.set("unacknowledged", "true");
-      const data = await apiFetch(`/api/security-logs?${params.toString()}`);
-      renderSecurityLogsTable(data.logs || [], false);
+      renderAlertsAndLogsViews();
     } catch (err) {
-      notice.textContent = err.message;
-      notice.classList.remove("hidden");
+      console.error("Alerts/logs fetch failed:", err);
     }
   }
 
-  function updateSummaryUI(summary) {
-    const mqtt = summary.mqtt_status || {};
+  async function refreshUsers() {
+    if (state.user?.role !== "admin") return;
+    try {
+      const data = await apiFetch("/api/users");
+      state.users = data.users || [];
+      renderUsersTable();
+    } catch (err) {
+      console.error("Users fetch failed:", err);
+    }
+  }
+
+  // Rendering
+  function renderSummary() {
+    const s = state.summary;
+    if (!s) return;
+
+    const mqtt = s.mqtt_status || {};
     const mqttPill = $("pill-mqtt");
     if (mqtt.connected) {
-      mqttPill.textContent = `MQTT: Connected (${mqtt.broker})`;
+      mqttPill.textContent = "MQTT: Connected";
       mqttPill.className = "status-pill pill-ok";
     } else {
       mqttPill.textContent = "MQTT: Disconnected";
@@ -179,205 +273,627 @@
     }
 
     $("auto-sim-label").textContent = mqtt.auto_simulator_running
-      ? "Running (publishing every 4s via Mosquitto)"
-      : "Paused";
+      ? "Auto-telemetry active (4s interval)"
+      : "Auto-telemetry paused";
 
-    const validReading = summary.latest_valid_reading || summary.latest_reading;
-    if (validReading) {
-      $("kpi-solar").textContent = validReading.solar != null ? validReading.solar.toFixed(2) : "--";
-      $("kpi-battery").textContent = validReading.battery != null ? validReading.battery.toFixed(1) : "--";
-      $("kpi-load").textContent = validReading.load != null ? validReading.load.toFixed(2) : "--";
-      $("kpi-net-foot").textContent = `Net Power: ${validReading.net_power != null ? validReading.net_power.toFixed(2) : "--"} kW`;
-      $("kpi-solar-foot").textContent = `Last update: ${formatTime(validReading.timestamp)} (${validReading.status})`;
-      const pct = Math.max(0, Math.min(100, Number(validReading.battery || 0)));
-      $("battery-bar").style.width = `${pct}%`;
-    }
+    const r = s.latest_valid_reading || s.latest_reading;
+    const solar = r && r.solar != null ? Number(r.solar) : null;
+    const battery = r && r.battery != null ? Number(r.battery) : null;
+    const load = r && r.load != null ? Number(r.load) : null;
+    const net = r && r.net_power != null ? Number(r.net_power) : null;
 
-    const stats = summary.reading_stats || {};
-    const alertStats = summary.alert_stats || {};
-    $("kpi-open-alerts").textContent = alertStats.unacknowledged ?? 0;
-    $("kpi-stats-foot").textContent =
-      `Normal: ${stats.normal || 0} • ML: ${stats.anomalies || 0} • Tamper: ${stats.tampered || 0} • FDI: ${stats.invalid || 0}`;
+    $("ov-solar").textContent = solar != null ? solar.toFixed(2) : "--";
+    $("ov-solar-ts").textContent = r ? `${formatTime(r.timestamp)} (${r.status})` : "Awaiting telemetry";
+    $("ov-battery").textContent = battery != null ? battery.toFixed(1) : "--";
+    $("ov-battery-bar").style.width = `${Math.max(0, Math.min(100, battery || 0))}%`;
+    $("ov-load").textContent = load != null ? load.toFixed(2) : "--";
+    $("ov-net-power").textContent = net != null ? `Net: ${net >= 0 ? "+" : ""}${net.toFixed(2)} kW` : "Net: -- kW";
 
-    const badge = $("posture-badge");
-    if ((alertStats.critical_open || 0) > 0) {
-      badge.textContent = "ALERT ACTIVE";
-      badge.className = "kpi-tag danger-tag";
+    const ctrl = s.controller_status || {};
+    const last = ctrl.last_decision || {};
+    const mode = ctrl.mode || "AUTO_GRID";
+
+    const ctrlPill = $("pill-ctrl");
+    ctrlPill.textContent = `Mode: ${mode}`;
+    ctrlPill.className =
+      mode === "SAFE_HOLD" ? "status-pill pill-danger"
+      : mode === "ISLANDED" ? "status-pill pill-warn"
+      : "status-pill pill-ok";
+
+    const gridKw = Number(last.grid_exchange_kw || 0);
+    $("ov-grid-kw").textContent = Math.abs(gridKw).toFixed(2);
+    $("ov-grid-badge").textContent = last.grid_action || "BALANCED";
+    $("ov-grid-badge").className =
+      mode === "SAFE_HOLD" ? "tag tag-red"
+      : gridKw > 0 ? "tag tag-amber"
+      : gridKw < 0 ? "tag tag-cyan"
+      : "tag tag-green";
+    $("ov-grid-mode").textContent = `Mode: ${mode}`;
+
+    $("ov-bat-tag").textContent = last.battery_action || "STANDBY";
+    $("ov-quarantine").textContent = ctrl.quarantined ? "QUARANTINED" : "CLEAR";
+    $("ov-quarantine").className = ctrl.quarantined ? "text-danger" : "text-ok";
+
+    const alertStats = s.alert_stats || {};
+    const openAlerts = Number(alertStats.unacknowledged || 0);
+    $("ov-open-alerts").textContent = openAlerts;
+    $("ov-open-alerts").className = (alertStats.critical_open || 0) > 0 ? "text-danger" : "text-ok";
+    $("pill-alerts").textContent = `Alerts: ${openAlerts}`;
+    $("pill-alerts").className =
+      (alertStats.critical_open || 0) > 0 ? "status-pill pill-danger"
+      : openAlerts > 0 ? "status-pill pill-warn"
+      : "status-pill pill-neutral";
+
+    const navBadge = $("nav-alert-count");
+    if (openAlerts > 0) {
+      navBadge.textContent = openAlerts;
+      navBadge.classList.remove("hidden");
     } else {
-      badge.textContent = "SECURE";
-      badge.className = "kpi-tag ok-tag";
+      navBadge.classList.add("hidden");
     }
 
-    if (summary.controller_status) {
-      updateControllerCard(summary.controller_status);
+    const rStats = s.reading_stats || {};
+    const blocked = (rStats.anomalies || 0) + (rStats.tampered || 0) + (rStats.invalid || 0) + (rStats.replay || 0);
+    $("ov-reading-counts").textContent = `${rStats.normal || 0} Normal / ${blocked} Blocked`;
+
+    const mlInfo = s.ml_info || {};
+    const healthy = Boolean(mqtt.connected) && Boolean(mlInfo.loaded) && !ctrl.quarantined;
+    $("ov-health-status").textContent = ctrl.quarantined ? "Safe Hold" : healthy ? "Nominal" : "Degraded";
+    $("ov-health-status").className = ctrl.quarantined ? "text-danger" : healthy ? "text-ok" : "text-warn";
+    $("ov-ml-status").textContent = mlInfo.loaded ? "Loaded (Active)" : "Unavailable";
+
+    // Cybersecurity Alert KPIs
+    $("sec-fdi-count").textContent = alertStats.fdi_events ?? 0;
+    $("sec-replay-count").textContent = alertStats.replay_events ?? 0;
+    $("sec-hash-count").textContent = alertStats.hash_events ?? 0;
+    $("sec-ml-count").textContent = alertStats.ml_events ?? 0;
+    $("sec-auth-count").textContent = alertStats.auth_rbac_events ?? 0;
+
+    // ML Info KPIs
+    $("ml-loaded-tag").textContent = mlInfo.loaded ? "LOADED" : "OFFLINE";
+    $("ml-loaded-tag").className = mlInfo.loaded ? "tag tag-green" : "tag tag-red";
+    $("ml-model-rows").textContent = mlInfo.train_rows ? `${mlInfo.train_rows} samples` : "--";
+    $("ml-trained-at").textContent = mlInfo.trained_at ? `Trained ${formatTime(mlInfo.trained_at)}` : "--";
+
+    if (mlInfo.metrics && mlInfo.metrics.available) {
+      $("ml-accuracy").textContent = mlInfo.metrics.accuracy;
+      $("ml-prf").textContent = `P: ${mlInfo.metrics.anomaly_precision}% | R: ${mlInfo.metrics.anomaly_recall}% | F1: ${mlInfo.metrics.anomaly_f1}%`;
     }
 
-    const metrics = summary.ml_info?.metrics;
-    if (metrics && metrics.available) {
-      $("ml-acc").textContent = `${metrics.accuracy}%`;
-      $("ml-prec").textContent = `${metrics.anomaly_precision}%`;
-      $("ml-rec").textContent = `${metrics.anomaly_recall}%`;
-      $("ml-f1").textContent = `${metrics.anomaly_f1}%`;
-    }
+    renderControllerViews(ctrl);
   }
 
-  function updateControllerCard(ctrlStatus) {
-    const mode = ctrlStatus.mode || "AUTO_GRID";
-    const last = ctrlStatus.last_decision || {};
-    const modeBadge = $("ctrl-mode-badge");
+  function renderReadingsViews() {
+    const all = state.readings;
+    const newest = [...all].reverse();
+    const valid = all.filter((r) => r.integrity_valid && r.validation_valid && r.solar != null && r.load != null && r.battery != null);
+    const latestValid = valid[valid.length - 1] || newest[0];
 
-    modeBadge.textContent = mode;
-    if (mode === "SAFE_HOLD") {
-      modeBadge.className = "kpi-tag danger-tag";
-    } else if (mode === "ISLANDED") {
-      modeBadge.className = "kpi-tag solar-tag";
+    // Overview recent telemetry (top 6)
+    const ovBody = $("ov-readings-body");
+    if (!newest.length) {
+      ovBody.innerHTML = '<tr><td colspan="6" class="empty-cell">Waiting for telemetry</td></tr>';
     } else {
-      modeBadge.className = "kpi-tag ok-tag";
+      ovBody.innerHTML = newest.slice(0, 6).map((r) => `
+        <tr>
+          <td>${escapeHtml(formatTime(r.timestamp))}</td>
+          <td>${r.solar != null ? r.solar.toFixed(2) + " kW" : "-"}</td>
+          <td>${r.battery != null ? r.battery.toFixed(1) + "%" : "-"}</td>
+          <td>${r.load != null ? r.load.toFixed(2) + " kW" : "-"}</td>
+          <td class="mono">${r.integrity_valid ? "OK" : "FAIL"}</td>
+          <td><span class="badge ${statusBadgeClass(r.status)}">${escapeHtml(r.status)}</span></td>
+        </tr>
+      `).join("");
     }
 
-    $("ctrl-battery-action").textContent = last.battery_action || "STANDBY";
-    $("ctrl-battery-kw").textContent = `${Number(last.battery_power_kw || 0).toFixed(2)} kW`;
-
-    const gridVal = Number(last.grid_exchange_kw || 0);
-    $("ctrl-grid-action").textContent = last.grid_action || "BALANCED";
-    $("ctrl-grid-kw").textContent =
-      gridVal < 0 ? `${Math.abs(gridVal).toFixed(2)} kW export`
-      : gridVal > 0 ? `${gridVal.toFixed(2)} kW import`
-      : "0.00 kW";
-
-    $("ctrl-quarantine").textContent = ctrlStatus.quarantined ? "QUARANTINED" : "CLEAR";
-    $("ctrl-quarantine").style.color = ctrlStatus.quarantined ? "#fca5a5" : "#86efac";
-    $("ctrl-source").textContent = last.triggered_by || "system";
-    $("ctrl-reason").textContent = ctrlStatus.reason || last.reason || "-";
-  }
-
-  async function refreshControllerStatus() {
-    try {
-      const data = await apiFetch("/api/controller/status?limit=15");
-      if (data.status) {
-        updateControllerCard(data.status);
-      }
-      renderControllerActionsTable(data.actions || []);
-    } catch (err) {
-      console.error("Controller status error:", err);
+    // Solar Energy view
+    if (latestValid) {
+      $("sol-power").textContent = latestValid.solar != null ? Number(latestValid.solar).toFixed(2) : "--";
+      $("sol-updated").textContent = formatTime(latestValid.timestamp);
+      const quarantined = Boolean(state.summary?.controller_status?.quarantined);
+      const solVal = Number(latestValid.solar || 0);
+      $("sol-health-tag").textContent = quarantined ? "QUARANTINED" : solVal > 0.05 ? "ACTIVE" : "STANDBY";
+      $("sol-health-tag").className = quarantined ? "tag tag-red" : solVal > 0.05 ? "tag tag-green" : "tag tag-neutral";
+      $("sol-health-text").textContent = quarantined ? "Isolated" : solVal > 0.05 ? "Generating" : "Night Standby";
     }
-  }
-
-  function renderControllerActionsTable(actions) {
-    const tbody = $("controller-actions-body");
-    if (!tbody) return;
-    if (!actions.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No controller actions yet.</td></tr>';
-      return;
+    if (valid.length) {
+      const solVals = valid.map((r) => Number(r.solar));
+      $("sol-peak").textContent = Math.max(...solVals).toFixed(2);
+      $("sol-avg").textContent = (solVals.reduce((a, b) => a + b, 0) / solVals.length).toFixed(2);
     }
-
-    tbody.innerHTML = actions
-      .map((a) => {
-        const modeClass =
-          a.controller_mode === "SAFE_HOLD" ? "badge-critical"
-          : a.controller_mode === "ISLANDED" ? "badge-medium"
-          : "badge-normal";
-        const gridKw = Number(a.grid_exchange_kw || 0);
-        const gridText = `${a.grid_action} (${Math.abs(gridKw).toFixed(2)} kW)`;
-        return `
+    $("sol-table-body").innerHTML = newest.length
+      ? newest.slice(0, 20).map((r) => `
           <tr>
-            <td>${escapeHtml(formatTime(a.timestamp))}</td>
-            <td><span class="badge ${modeClass}">${escapeHtml(a.controller_mode)}</span></td>
-            <td>${escapeHtml(a.battery_action)} (${Number(a.battery_power_kw || 0).toFixed(2)} kW)</td>
-            <td>${escapeHtml(gridText)}</td>
-            <td><span class="badge ${statusBadgeClass(a.reading_status)}">${escapeHtml(a.reading_status)}</span></td>
+            <td>${escapeHtml(formatTime(r.timestamp))}</td>
+            <td>${r.solar != null ? r.solar.toFixed(2) : "-"}</td>
+            <td>${r.net_power != null ? r.net_power.toFixed(2) : "-"}</td>
+            <td class="mono">${r.integrity_valid ? "Verified" : "Failed"}</td>
+            <td><span class="badge ${statusBadgeClass(r.status)}">${escapeHtml(r.status)}</span></td>
           </tr>
-        `;
-      })
-      .join("");
-  }
+        `).join("")
+      : '<tr><td colspan="5" class="empty-cell">No readings</td></tr>';
 
-  function statusBadgeClass(status) {
-    if (status === "NORMAL") return "badge-normal";
-    if (status === "MANUAL_OVERRIDE") return "badge-low";
-    if (status === "ML_ANOMALY") return "badge-anomaly";
-    if (status === "INVALID_DATA") return "badge-invalid";
-    return "badge-tampered";
-  }
-
-  function severityBadgeClass(sev) {
-    const s = (sev || "").toLowerCase();
-    if (s === "critical") return "badge-critical";
-    if (s === "high") return "badge-high";
-    if (s === "medium") return "badge-medium";
-    if (s === "low") return "badge-low";
-    return "badge-info";
-  }
-
-  function renderReadingsTable() {
-    const tbody = $("readings-body");
-    if (!state.readings.length) {
-      tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">Waiting for readings...</td></tr>';
-      return;
+    // Battery view KPI
+    if (latestValid && latestValid.battery != null) {
+      const soc = Number(latestValid.battery);
+      $("bat-soc").textContent = soc.toFixed(1);
+      $("bat-bar").style.width = `${Math.max(0, Math.min(100, soc))}%`;
     }
 
-    const newestFirst = [...state.readings].reverse().slice(0, 25);
-    tbody.innerHTML = newestFirst
-      .map((r) => {
-        const hashShort = r.payload_hash ? `${r.payload_hash.slice(0, 10)}...` : "none";
-        const hashState = r.integrity_valid ? "OK" : "FAIL";
-        const mlText = r.ml_prediction == null
-          ? "-"
-          : `${r.ml_prediction === 1 ? "Normal" : "Anomaly"} (${r.ml_score})`;
-        return `
+    // Load Monitoring view
+    if (latestValid) {
+      const ld = Number(latestValid.load || 0);
+      const net = Number(latestValid.net_power || 0);
+      $("ld-current").textContent = ld.toFixed(2);
+      $("ld-updated").textContent = formatTime(latestValid.timestamp);
+      $("ld-net").textContent = `${net >= 0 ? "+" : ""}${net.toFixed(2)}`;
+      $("ld-balance-dir").textContent = net > 0.05 ? "Solar surplus" : net < -0.05 ? "Net deficit" : "Balanced";
+    }
+    if (valid.length) {
+      const ldVals = valid.map((r) => Number(r.load));
+      $("ld-peak").textContent = Math.max(...ldVals).toFixed(2);
+      $("ld-avg").textContent = `Avg: ${(ldVals.reduce((a, b) => a + b, 0) / ldVals.length).toFixed(2)} kW`;
+
+      let energyKwh = 0;
+      for (let i = 1; i < valid.length; i++) {
+        const dtMs = new Date(valid[i].timestamp) - new Date(valid[i - 1].timestamp);
+        if (dtMs > 0 && dtMs < 3600000) {
+          const avgKw = (Number(valid[i].load) + Number(valid[i - 1].load)) / 2;
+          energyKwh += avgKw * (dtMs / 3600000);
+        }
+      }
+      $("ld-energy").textContent = energyKwh.toFixed(3);
+    }
+    $("ld-table-body").innerHTML = newest.length
+      ? newest.slice(0, 20).map((r) => `
+          <tr>
+            <td>${escapeHtml(formatTime(r.timestamp))}</td>
+            <td>${r.load != null ? r.load.toFixed(2) : "-"}</td>
+            <td>${r.solar != null ? r.solar.toFixed(2) : "-"}</td>
+            <td>${r.net_power != null ? r.net_power.toFixed(2) : "-"}</td>
+            <td><span class="badge ${statusBadgeClass(r.status)}">${escapeHtml(r.status)}</span></td>
+          </tr>
+        `).join("")
+      : '<tr><td colspan="5" class="empty-cell">No readings</td></tr>';
+
+    // AI/ML view
+    const mlRows = newest.filter((r) => r.ml_prediction != null);
+    if (mlRows.length) {
+      const latestMl = mlRows[0];
+      const isNorm = latestMl.ml_prediction === 1;
+      $("ml-latest-status").textContent = isNorm ? "NORMAL" : "ANOMALY";
+      $("ml-status-tag").textContent = isNorm ? "NORMAL" : "ANOMALY";
+      $("ml-status-tag").className = isNorm ? "tag tag-green" : "tag tag-red";
+      $("ml-latest-score").textContent = Number(latestMl.ml_score).toFixed(4);
+      $("ml-latest-ts").textContent = formatTime(latestMl.timestamp);
+    }
+    $("ml-table-body").innerHTML = mlRows.length
+      ? mlRows.slice(0, 20).map((r) => `
           <tr>
             <td>${escapeHtml(formatTime(r.timestamp))}</td>
             <td>${r.solar != null ? r.solar.toFixed(2) + " kW" : "-"}</td>
             <td>${r.battery != null ? r.battery.toFixed(1) + "%" : "-"}</td>
             <td>${r.load != null ? r.load.toFixed(2) + " kW" : "-"}</td>
-            <td class="mono" title="${escapeHtml(r.payload_hash || "")}">${escapeHtml(hashShort)} (${hashState})</td>
-            <td>${escapeHtml(mlText)}</td>
-            <td><span class="badge ${statusBadgeClass(r.status)}">${escapeHtml(r.status)}</span></td>
+            <td class="mono">${Number(r.ml_score).toFixed(4)}</td>
+            <td><span class="badge ${r.ml_prediction === 1 ? "badge-normal" : "badge-anomaly"}">${r.ml_prediction === 1 ? "NORMAL" : "ML_ANOMALY"}</span></td>
           </tr>
-        `;
-      })
-      .join("");
+        `).join("")
+      : '<tr><td colspan="6" class="empty-cell">No ML predictions</td></tr>';
   }
 
-  function renderSecurityLogsTable(logs, readOnly) {
-    const tbody = $("security-logs-body");
-    if (!logs.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No security events yet.</td></tr>';
+  function renderControllerViews(ctrlStatus) {
+    if (ctrlStatus) {
+      const mode = ctrlStatus.mode || "AUTO_GRID";
+      const last = ctrlStatus.last_decision || {};
+      const quarantined = Boolean(ctrlStatus.quarantined);
+      const gridVal = Number(last.grid_exchange_kw || 0);
+
+      // Controller Status view
+      $("ctrl-mode").textContent = mode;
+      $("ctrl-mode-tag").textContent = mode;
+      $("ctrl-mode-tag").className = mode === "SAFE_HOLD" ? "tag tag-red" : mode === "ISLANDED" ? "tag tag-amber" : "tag tag-green";
+      $("ctrl-source").textContent = last.triggered_by || "system";
+
+      $("ctrl-quarantine").textContent = quarantined ? "QUARANTINED" : "CLEAR";
+      $("ctrl-safe-tag").textContent = quarantined ? "ACTIVE" : "CLEAR";
+      $("ctrl-safe-tag").className = quarantined ? "tag tag-red" : "tag tag-green";
+
+      $("ctrl-bat-action").textContent = last.battery_action || "STANDBY";
+      $("ctrl-bat-kw").textContent = `${Number(last.battery_power_kw || 0).toFixed(2)} kW`;
+      $("ctrl-grd-action").textContent = last.grid_action || "BALANCED";
+      $("ctrl-grd-kw").textContent = gridVal < 0
+        ? `${Math.abs(gridVal).toFixed(2)} kW export`
+        : gridVal > 0 ? `${gridVal.toFixed(2)} kW import` : "0.00 kW";
+      $("ctrl-reason").textContent = ctrlStatus.reason || last.reason || "-";
+
+      // Battery view dispatch KPIs
+      $("bat-action").textContent = last.battery_action || "STANDBY";
+      $("bat-action-tag").textContent = last.battery_action || "STANDBY";
+      $("bat-action-tag").className =
+        last.battery_action === "CHARGING" ? "tag tag-green"
+        : last.battery_action === "DISCHARGING" ? "tag tag-cyan"
+        : last.battery_action === "HOLD" ? "tag tag-red" : "tag tag-neutral";
+      $("bat-power").textContent = `${Number(last.battery_power_kw || 0).toFixed(2)} kW`;
+      $("bat-op-status").textContent = quarantined ? "Held (Safe Mode)" : "Active";
+      $("bat-op-tag").textContent = quarantined ? "HOLD" : "NORMAL";
+      $("bat-op-tag").className = quarantined ? "tag tag-red" : "tag tag-green";
+
+      // Grid Status view KPIs
+      $("grd-mode").textContent = mode;
+      $("grd-mode-tag").textContent = mode;
+      $("grd-mode-tag").className = mode === "SAFE_HOLD" ? "tag tag-red" : mode === "ISLANDED" ? "tag tag-amber" : "tag tag-green";
+      $("grd-kw").textContent = Math.abs(gridVal).toFixed(2);
+      $("grd-action-tag").textContent = last.grid_action || "BALANCED";
+      $("grd-action-tag").className = gridVal > 0 ? "tag tag-amber" : gridVal < 0 ? "tag tag-cyan" : "tag tag-green";
+      $("grd-direction").textContent = gridVal > 0 ? "Importing from grid" : gridVal < 0 ? "Exporting to grid" : "Zero net exchange";
+      $("grd-conn").textContent = mode === "SAFE_HOLD" ? "Isolated" : mode === "ISLANDED" ? "Islanded" : "Grid Connected";
+      $("grd-conn-tag").textContent = mode === "AUTO_GRID" ? "ONLINE" : mode === "ISLANDED" ? "ISLAND" : "ISOLATED";
+      $("grd-conn-tag").className = mode === "AUTO_GRID" ? "tag tag-green" : mode === "ISLANDED" ? "tag tag-amber" : "tag tag-red";
+      $("grd-source").textContent = last.triggered_by || "system";
+      $("grd-iso").textContent = quarantined ? "Locked (SAFE_HOLD)" : "Permitted";
+      $("grd-iso-tag").textContent = quarantined ? "LOCKED" : "CLEAR";
+      $("grd-iso-tag").className = quarantined ? "tag tag-red" : "tag tag-green";
+    }
+
+    // Tables
+    const actions = state.actions;
+    $("ctrl-actions-body").innerHTML = actions.length
+      ? actions.map((a) => `
+          <tr>
+            <td>${escapeHtml(formatTime(a.timestamp))}</td>
+            <td><span class="badge ${a.controller_mode === "SAFE_HOLD" ? "badge-critical" : a.controller_mode === "ISLANDED" ? "badge-medium" : "badge-normal"}">${escapeHtml(a.controller_mode)}</span></td>
+            <td>${escapeHtml(a.battery_action)} (${Number(a.battery_power_kw || 0).toFixed(2)} kW)</td>
+            <td>${escapeHtml(a.grid_action)} (${Math.abs(Number(a.grid_exchange_kw || 0)).toFixed(2)} kW)</td>
+            <td><span class="badge ${statusBadgeClass(a.reading_status)}">${escapeHtml(a.reading_status)}</span></td>
+            <td>${escapeHtml(a.reason)}</td>
+          </tr>
+        `).join("")
+      : '<tr><td colspan="6" class="empty-cell">No controller actions</td></tr>';
+
+    $("bat-table-body").innerHTML = actions.length
+      ? actions.slice(0, 15).map((a) => `
+          <tr>
+            <td>${escapeHtml(formatTime(a.timestamp))}</td>
+            <td>${escapeHtml(a.battery_action)}</td>
+            <td>${Number(a.battery_power_kw || 0).toFixed(2)}</td>
+            <td>${escapeHtml(a.controller_mode)}</td>
+            <td>${escapeHtml(a.reason)}</td>
+          </tr>
+        `).join("")
+      : '<tr><td colspan="5" class="empty-cell">No dispatch actions</td></tr>';
+
+    $("grd-table-body").innerHTML = actions.length
+      ? actions.slice(0, 15).map((a) => `
+          <tr>
+            <td>${escapeHtml(formatTime(a.timestamp))}</td>
+            <td>${escapeHtml(a.controller_mode)}</td>
+            <td>${escapeHtml(a.grid_action)}</td>
+            <td>${Number(a.grid_exchange_kw || 0).toFixed(2)} kW</td>
+            <td><span class="badge ${statusBadgeClass(a.reading_status)}">${escapeHtml(a.reading_status)}</span></td>
+          </tr>
+        `).join("")
+      : '<tr><td colspan="5" class="empty-cell">No grid actions</td></tr>';
+  }
+
+  function renderAlertsAndLogsViews() {
+    const canAck = state.user?.role === "admin" || state.user?.role === "operator";
+
+    // Overview mini alert feed
+    const ovAlertsBody = $("ov-alerts-body");
+    ovAlertsBody.innerHTML = state.alerts.length
+      ? state.alerts.slice(0, 6).map((l) => `
+          <tr>
+            <td>${escapeHtml(formatTime(l.timestamp))}</td>
+            <td><span class="badge ${severityBadgeClass(l.severity)}">${escapeHtml(l.severity)}</span></td>
+            <td class="mono">${escapeHtml(l.event_type)}</td>
+            <td>${escapeHtml(l.message)}</td>
+          </tr>
+        `).join("")
+      : '<tr><td colspan="4" class="empty-cell">No security events</td></tr>';
+
+    // Cybersecurity Alerts feed
+    const renderAckCell = (log) => {
+      if (log.acknowledged) {
+        return `<span class="badge badge-normal">Ack (${escapeHtml(log.acknowledged_by || "user")})</span>`;
+      }
+      if (canAck) {
+        return `<button type="button" class="btn btn-outline btn-xs ack-btn" data-id="${log.id}">Acknowledge</button>`;
+      }
+      return '<span class="badge badge-medium">Open</span>';
+    };
+
+    $("alerts-table-body").innerHTML = state.alerts.length
+      ? state.alerts.map((l) => `
+          <tr>
+            <td>${escapeHtml(formatTime(l.timestamp))}</td>
+            <td><span class="badge ${severityBadgeClass(l.severity)}">${escapeHtml(l.severity)}</span></td>
+            <td class="mono">${escapeHtml(l.event_type)}</td>
+            <td title="${escapeHtml(l.details || "")}">${escapeHtml(l.message)}</td>
+            <td class="mono">${escapeHtml(l.source)}</td>
+            <td>${renderAckCell(l)}</td>
+          </tr>
+        `).join("")
+      : '<tr><td colspan="6" class="empty-cell">No security alerts</td></tr>';
+
+    // Security Logs table
+    $("security-logs-body").innerHTML = state.logs.length
+      ? state.logs.map((l) => `
+          <tr>
+            <td>${escapeHtml(formatTime(l.timestamp))}</td>
+            <td class="mono">${escapeHtml(l.event_type)}</td>
+            <td><span class="badge ${severityBadgeClass(l.severity)}">${escapeHtml(l.severity)}</span></td>
+            <td title="${escapeHtml(l.details || "")}">${escapeHtml(l.message)}</td>
+            <td class="mono">${escapeHtml(l.source)}</td>
+            <td>${renderAckCell(l)}</td>
+          </tr>
+        `).join("")
+      : '<tr><td colspan="6" class="empty-cell">No logs matching filters</td></tr>';
+  }
+
+  function renderUsersTable() {
+    const tbody = $("users-table-body");
+    if (!state.users.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No users found</td></tr>';
       return;
     }
 
-    tbody.innerHTML = logs
-      .map((log) => {
-        let actionHtml = '<span class="muted">Resolved</span>';
-        if (!log.acknowledged) {
-          actionHtml = readOnly
-            ? '<span class="muted">Open</span>'
-            : `<button class="btn btn-outline btn-sm ack-btn" data-id="${log.id}">Acknowledge</button>`;
-        } else if (log.acknowledged_by) {
-          actionHtml = `<span class="muted">Ack by ${escapeHtml(log.acknowledged_by)}</span>`;
-        }
+    tbody.innerHTML = state.users.map((u) => {
+      const isSelf = u.username === state.user?.username;
+      return `
+        <tr data-user-id="${u.id}">
+          <td class="mono">${u.id}</td>
+          <td><strong>${escapeHtml(u.username)}</strong></td>
+          <td>
+            <select class="select-sm user-role-select" data-id="${u.id}">
+              <option value="admin" ${u.role === "admin" ? "selected" : ""}>admin</option>
+              <option value="operator" ${u.role === "operator" ? "selected" : ""}>operator</option>
+              <option value="viewer" ${u.role === "viewer" ? "selected" : ""}>viewer</option>
+            </select>
+          </td>
+          <td><input type="password" class="input-xs user-pass-input" data-id="${u.id}" placeholder="Optional reset" /></td>
+          <td>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-xs user-save-btn" data-id="${u.id}">Save</button>
+              <button type="button" class="btn btn-danger btn-xs user-del-btn" data-id="${u.id}" ${isSelf ? "disabled" : ""}>Delete</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join("");
+  }
 
-        return `
-          <tr>
-            <td>${escapeHtml(formatTime(log.timestamp))}</td>
-            <td><span class="badge ${severityBadgeClass(log.severity)}">${escapeHtml(log.severity)}</span></td>
-            <td><span class="mono">${escapeHtml(log.event_type)}</span></td>
-            <td title="${escapeHtml(log.details || "")}">${escapeHtml(log.message)}</td>
-            <td>${actionHtml}</td>
-          </tr>
-        `;
-      })
-      .join("");
+  // Canvas Charting Engine (Separate clean scales, zero dual-axis clutter)
+  function setupCanvas(canvasId) {
+    const canvas = $(canvasId);
+    if (!canvas || canvas.offsetParent === null) return null;
+    const rect = canvas.parentElement.getBoundingClientRect();
+    if (rect.width < 40 || rect.height < 40) return null;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(rect.width * dpr);
+    canvas.height = Math.floor(rect.height * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { canvas, ctx, width: rect.width, height: rect.height };
+  }
+
+  function drawLineChart(canvasId, config) {
+    const setup = setupCanvas(canvasId);
+    if (!setup) return;
+    const { ctx, width, height } = setup;
+    const pad = { top: 14, right: 16, bottom: 26, left: 46 };
+    const plotW = width - pad.left - pad.right;
+    const plotH = height - pad.top - pad.bottom;
+
+    ctx.clearRect(0, 0, width, height);
+
+    const { points, yMin, yMax, yUnit, series, zeroLine, markAnomalies, tooltipMapKey } = config;
+    const ySpan = yMax - yMin || 1;
+
+    ctx.font = "11px Inter, Segoe UI, sans-serif";
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 5; i++) {
+      const y = pad.top + (plotH * i) / 5;
+      const val = yMax - (ySpan * i) / 5;
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y);
+      ctx.lineTo(pad.left + plotW, y);
+      ctx.stroke();
+
+      ctx.fillStyle = "#64748b";
+      ctx.textAlign = "right";
+      const label = Math.abs(ySpan) <= 1 ? val.toFixed(2) : val.toFixed(0);
+      ctx.fillText(`${label}${yUnit}`, pad.left - 6, y + 4);
+    }
+
+    if (zeroLine && yMin < 0 && yMax > 0) {
+      const y0 = pad.top + plotH - ((0 - yMin) / ySpan) * plotH;
+      ctx.strokeStyle = "#94a3b8";
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y0);
+      ctx.lineTo(pad.left + plotW, y0);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    if (!points.length) {
+      ctx.fillStyle = "#64748b";
+      ctx.textAlign = "center";
+      ctx.fillText("Waiting for telemetry...", width / 2, height / 2);
+      if (tooltipMapKey) state.hoverMaps[tooltipMapKey] = [];
+      return;
+    }
+
+    const xFor = (i) => (points.length === 1 ? pad.left + plotW / 2 : pad.left + (i / (points.length - 1)) * plotW);
+    const yFor = (val) => {
+      const clamped = Math.max(yMin, Math.min(yMax, Number(val)));
+      return pad.top + plotH - ((clamped - yMin) / ySpan) * plotH;
+    };
+
+    series.forEach((s) => {
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      points.forEach((pt, i) => {
+        const x = xFor(i);
+        const y = yFor(s.accessor(pt));
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    });
+
+    const hoverPts = [];
+    points.forEach((pt, i) => {
+      const x = xFor(i);
+      const y = yFor(series[0].accessor(pt));
+      hoverPts.push({ x, y, item: pt });
+
+      if (markAnomalies && pt.status && pt.status !== "NORMAL") {
+        ctx.fillStyle = "#dc2626";
+        ctx.beginPath();
+        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      } else if (series[0].pointColorFn) {
+        ctx.fillStyle = series[0].pointColorFn(pt);
+        ctx.beginPath();
+        ctx.arc(x, y, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+
+    if (tooltipMapKey) state.hoverMaps[tooltipMapKey] = hoverPts;
+
+    ctx.fillStyle = "#64748b";
+    ctx.textAlign = "left";
+    ctx.fillText(formatTime(points[0].timestamp), pad.left, height - 6);
+    if (points.length > 1) {
+      ctx.textAlign = "right";
+      ctx.fillText(formatTime(points[points.length - 1].timestamp), pad.left + plotW, height - 6);
+    }
+  }
+
+  function drawActiveCharts() {
+    const validReadings = state.readings.filter((r) => r.solar != null && r.load != null && r.battery != null);
+    const view = state.activeView;
+
+    if (view === "overview") {
+      drawLineChart("chart-power-flow", {
+        points: validReadings,
+        yMin: 0,
+        yMax: 15,
+        yUnit: "kW",
+        markAnomalies: true,
+        tooltipMapKey: "power",
+        series: [
+          { color: "#f59e0b", accessor: (r) => r.solar },
+          { color: "#38bdf8", accessor: (r) => r.load },
+        ],
+      });
+      drawLineChart("chart-battery-soc", {
+        points: validReadings,
+        yMin: 0,
+        yMax: 100,
+        yUnit: "%",
+        markAnomalies: true,
+        tooltipMapKey: "battery",
+        series: [{ color: "#22c55e", accessor: (r) => r.battery }],
+      });
+    } else if (view === "solar") {
+      drawLineChart("chart-solar-detail", {
+        points: validReadings,
+        yMin: 0,
+        yMax: 15,
+        yUnit: "kW",
+        markAnomalies: true,
+        series: [{ color: "#f59e0b", accessor: (r) => r.solar }],
+      });
+    } else if (view === "battery") {
+      drawLineChart("chart-battery-detail", {
+        points: validReadings,
+        yMin: 0,
+        yMax: 100,
+        yUnit: "%",
+        markAnomalies: true,
+        series: [{ color: "#22c55e", accessor: (r) => r.battery }],
+      });
+    } else if (view === "load") {
+      drawLineChart("chart-load-detail", {
+        points: validReadings,
+        yMin: 0,
+        yMax: 15,
+        yUnit: "kW",
+        markAnomalies: true,
+        series: [{ color: "#38bdf8", accessor: (r) => r.load }],
+      });
+    } else if (view === "grid") {
+      const actionsAsc = [...state.actions].reverse();
+      drawLineChart("chart-grid-detail", {
+        points: actionsAsc,
+        yMin: -10,
+        yMax: 10,
+        yUnit: "kW",
+        zeroLine: true,
+        series: [{ color: "#38bdf8", accessor: (a) => a.grid_exchange_kw || 0 }],
+      });
+    } else if (view === "ml") {
+      const mlPts = state.readings.filter((r) => r.ml_score != null);
+      drawLineChart("chart-ml-scores", {
+        points: mlPts,
+        yMin: -0.3,
+        yMax: 0.3,
+        yUnit: "",
+        zeroLine: true,
+        series: [{
+          color: "#38bdf8",
+          accessor: (r) => r.ml_score,
+          pointColorFn: (r) => (r.ml_prediction === 1 ? "#22c55e" : "#ef4444"),
+        }],
+      });
+    }
+  }
+
+  function bindChartTooltip(canvasId, tooltipId, mapKey, htmlFn) {
+    const canvas = $(canvasId);
+    const tip = $(tooltipId);
+    if (!canvas || !tip) return;
+
+    canvas.addEventListener("mousemove", (e) => {
+      const pts = state.hoverMaps[mapKey] || [];
+      if (!pts.length) return;
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      let nearest = pts[0];
+      let best = Math.abs(mx - nearest.x);
+      for (const p of pts) {
+        const d = Math.abs(mx - p.x);
+        if (d < best) {
+          best = d;
+          nearest = p;
+        }
+      }
+      if (best > 24) {
+        tip.classList.add("hidden");
+        return;
+      }
+      tip.innerHTML = htmlFn(nearest.item);
+      tip.style.left = `${Math.min(rect.width - 170, Math.max(8, nearest.x + 10))}px`;
+      tip.style.top = `${Math.max(8, nearest.y - 32)}px`;
+      tip.classList.remove("hidden");
+    });
+
+    canvas.addEventListener("mouseleave", () => tip.classList.add("hidden"));
   }
 
   // Real-time SSE Stream
   function connectStream() {
-    if (state.eventSource) {
-      state.eventSource.close();
-    }
+    if (state.eventSource) state.eventSource.close();
     const ssePill = $("pill-sse");
-    const url = `/api/stream?token=${encodeURIComponent(state.token)}`;
-    const es = new EventSource(url);
+    const es = new EventSource(`/api/stream?token=${encodeURIComponent(state.token)}`);
     state.eventSource = es;
 
     es.addEventListener("connected", () => {
@@ -388,27 +904,27 @@
     es.addEventListener("reading", (ev) => {
       const reading = JSON.parse(ev.data);
       state.readings.push(reading);
-      if (state.readings.length > 40) {
-        state.readings.shift();
-      }
-      renderReadingsTable();
-      drawChart();
+      if (state.readings.length > 60) state.readings.shift();
+      renderReadingsViews();
+      drawActiveCharts();
       refreshSummary();
     });
 
     es.addEventListener("alert", (ev) => {
       const alert = JSON.parse(ev.data);
       if (alert.severity === "CRITICAL" || alert.severity === "HIGH") {
-        $("banner-title").textContent = `${alert.severity}: ${alert.event_type}`;
+        $("banner-severity").textContent = alert.severity;
+        $("banner-severity").className = `badge ${severityBadgeClass(alert.severity)}`;
+        $("banner-title").textContent = alert.event_type;
         $("banner-message").textContent = alert.message;
         $("live-alert-banner").classList.remove("hidden");
       }
-      refreshSecurityLogs();
+      refreshAlertsAndLogs();
       refreshSummary();
     });
 
     es.addEventListener("alert_ack", () => {
-      refreshSecurityLogs();
+      refreshAlertsAndLogs();
       refreshSummary();
     });
 
@@ -418,119 +934,12 @@
     });
 
     es.onerror = () => {
-      ssePill.textContent = "Stream: Reconnecting...";
+      ssePill.textContent = "Stream: Reconnecting";
       ssePill.className = "status-pill pill-warn";
     };
   }
 
-  // Canvas Multi-Series Chart
-  function drawChart() {
-    const canvas = $("telemetry-chart");
-    if (!canvas) return;
-    const rect = canvas.parentElement.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.max(300, Math.floor(rect.width * dpr));
-    canvas.height = Math.max(220, Math.floor(rect.height * dpr));
-
-    const ctx = canvas.getContext("2d");
-    ctx.scale(dpr, dpr);
-
-    const width = rect.width;
-    const height = rect.height;
-    const pad = { top: 18, right: 44, bottom: 28, left: 42 };
-    const plotW = width - pad.left - pad.right;
-    const plotH = height - pad.top - pad.bottom;
-
-    ctx.clearRect(0, 0, width, height);
-
-    // Gridlines (0..15 kW left axis, 0..100% right axis)
-    ctx.strokeStyle = "#243044";
-    ctx.lineWidth = 1;
-    ctx.font = "11px Segoe UI, sans-serif";
-    ctx.fillStyle = "#94a3b8";
-
-    for (let i = 0; i <= 5; i++) {
-      const y = pad.top + (plotH * i) / 5;
-      ctx.beginPath();
-      ctx.moveTo(pad.left, y);
-      ctx.lineTo(pad.left + plotW, y);
-      ctx.stroke();
-
-      const kwVal = (15 - i * 3).toFixed(0);
-      const pctVal = (100 - i * 20).toFixed(0);
-      ctx.textAlign = "right";
-      ctx.fillText(`${kwVal}kW`, pad.left - 6, y + 4);
-      ctx.textAlign = "left";
-      ctx.fillText(`${pctVal}%`, pad.left + plotW + 6, y + 4);
-    }
-
-    const pts = state.readings.filter((r) => r.solar != null && r.load != null && r.battery != null);
-    state.chartPoints = [];
-    if (!pts.length) {
-      ctx.fillStyle = "#94a3b8";
-      ctx.textAlign = "center";
-      ctx.fillText("Waiting for MQTT sensor readings...", width / 2, height / 2);
-      return;
-    }
-
-    const xFor = (idx) => {
-      if (pts.length === 1) return pad.left + plotW / 2;
-      return pad.left + (idx / (pts.length - 1)) * plotW;
-    };
-    const yKw = (val) => {
-      const clamped = Math.max(0, Math.min(15, Number(val)));
-      return pad.top + plotH - (clamped / 15) * plotH;
-    };
-    const yPct = (val) => {
-      const clamped = Math.max(0, Math.min(100, Number(val)));
-      return pad.top + plotH - (clamped / 100) * plotH;
-    };
-
-    const drawSeries = (color, valueFn) => {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      pts.forEach((p, i) => {
-        const x = xFor(i);
-        const y = valueFn(p);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
-    };
-
-    drawSeries("#22c55e", (p) => yPct(p.battery));
-    drawSeries("#38bdf8", (p) => yKw(p.load));
-    drawSeries("#f59e0b", (p) => yKw(p.solar));
-
-    // Points & anomaly highlights
-    pts.forEach((p, i) => {
-      const x = xFor(i);
-      const ys = yKw(p.solar);
-      state.chartPoints.push({ x, y: ys, reading: p });
-
-      if (p.status !== "NORMAL") {
-        ctx.fillStyle = "#ef4444";
-        ctx.beginPath();
-        ctx.arc(x, ys, 5.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = "#fff";
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-    });
-
-    // X-axis first/last timestamps
-    ctx.fillStyle = "#94a3b8";
-    ctx.textAlign = "left";
-    ctx.fillText(formatTime(pts[0].timestamp), pad.left, height - 8);
-    if (pts.length > 1) {
-      ctx.textAlign = "right";
-      ctx.fillText(formatTime(pts[pts.length - 1].timestamp), pad.left + plotW, height - 8);
-    }
-  }
-
-  // Event Listeners
+  // Event Bindings
   $("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const username = $("username").value.trim();
@@ -546,130 +955,179 @@
       state.user = data.user;
       localStorage.setItem(TOKEN_KEY, state.token);
       localStorage.setItem(USER_KEY, JSON.stringify(state.user));
+      $("password").value = "";
       showDashboard();
     } catch (err) {
       showLogin(err.message);
     }
   });
 
-  document.querySelectorAll(".demo-fill").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      $("username").value = btn.dataset.user;
-      $("password").value = btn.dataset.pass;
-    });
-  });
-
   $("btn-logout").addEventListener("click", logout);
   $("banner-dismiss").addEventListener("click", () => $("live-alert-banner").classList.add("hidden"));
-  $("btn-refresh-readings").addEventListener("click", refreshReadings);
-  $("btn-refresh-logs").addEventListener("click", refreshSecurityLogs);
-  $("btn-refresh-controller").addEventListener("click", refreshControllerStatus);
-  $("log-filter-severity").addEventListener("change", refreshSecurityLogs);
-  $("log-filter-unack").addEventListener("change", refreshSecurityLogs);
 
+  $("btn-open-sidebar").addEventListener("click", () => {
+    $("sidebar").classList.add("open");
+    $("sidebar-backdrop").classList.remove("hidden");
+  });
+  $("btn-close-sidebar").addEventListener("click", closeMobileSidebar);
+  $("sidebar-backdrop").addEventListener("click", closeMobileSidebar);
+
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.view));
+  });
+
+  document.querySelectorAll(".refresh-readings-btn").forEach((btn) => btn.addEventListener("click", refreshReadings));
+  document.querySelectorAll(".refresh-alerts-btn").forEach((btn) => btn.addEventListener("click", refreshAlertsAndLogs));
+  $("btn-refresh-controller").addEventListener("click", refreshControllerStatus);
+  $("btn-refresh-logs").addEventListener("click", refreshAlertsAndLogs);
+  $("log-filter-severity").addEventListener("change", refreshAlertsAndLogs);
+  $("log-filter-type").addEventListener("change", refreshAlertsAndLogs);
+  $("log-filter-unack").addEventListener("change", refreshAlertsAndLogs);
+  $("btn-refresh-users").addEventListener("click", refreshUsers);
+
+  // Controller mode buttons
   document.querySelectorAll(".ctrl-mode-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const mode = btn.dataset.mode;
       const box = $("ctrl-feedback");
-      box.classList.remove("hidden");
-      box.textContent = `Switching Smart Controller to '${mode}'...`;
+      box.classList.remove("hidden", "alert-danger");
+      box.textContent = `Switching mode to ${mode}...`;
       try {
         const res = await apiFetch("/api/controller/mode", {
           method: "POST",
           body: JSON.stringify({ mode }),
         });
-        box.textContent = `Controller mode set to ${res.status.mode}.`;
+        box.textContent = `Controller mode updated to ${res.status.mode}.`;
         refreshControllerStatus();
         refreshSummary();
       } catch (err) {
+        box.classList.add("alert-danger");
         box.textContent = `Blocked (${err.status || "Error"}): ${err.message}`;
-        refreshSecurityLogs();
+        refreshAlertsAndLogs();
       }
     });
   });
 
+  // Alert Acknowledgement (both Alerts and Security Logs tables)
+  const handleAckClick = async (e) => {
+    const btn = e.target.closest(".ack-btn");
+    if (!btn) return;
+    const id = btn.dataset.id;
+    try {
+      await apiFetch(`/api/security-logs/${id}/acknowledge`, { method: "POST" });
+      refreshAlertsAndLogs();
+      refreshSummary();
+    } catch (err) {
+      console.error("Acknowledge failed:", err);
+    }
+  };
+  $("alerts-table-body").addEventListener("click", handleAckClick);
+  $("security-logs-body").addEventListener("click", handleAckClick);
+
+  // Admin Attack Lab
   document.querySelectorAll(".sim-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const mode = btn.dataset.mode;
       const box = $("sim-feedback");
-      box.classList.remove("hidden");
-      box.textContent = `Sending simulated '${mode}' packet...`;
+      box.classList.remove("hidden", "alert-danger");
+      box.textContent = `Sending '${mode}' packet...`;
       try {
         const res = await apiFetch(`/api/simulate/${mode}`, { method: "POST" });
         box.textContent = res.message;
       } catch (err) {
-        box.textContent = `Blocked (${err.status || "Error"}): ${err.message}`;
-        refreshSecurityLogs();
+        box.classList.add("alert-danger");
+        box.textContent = `Error (${err.status || "Error"}): ${err.message}`;
       }
     });
   });
 
   $("btn-toggle-auto").addEventListener("click", async () => {
     const box = $("sim-feedback");
-    box.classList.remove("hidden");
+    box.classList.remove("hidden", "alert-danger");
     try {
       const res = await apiFetch("/api/simulator/auto", { method: "POST", body: JSON.stringify({}) });
-      box.textContent = res.auto_simulator_running
-        ? "Auto-telemetry MQTT simulator started."
-        : "Auto-telemetry MQTT simulator paused.";
+      box.textContent = res.auto_simulator_running ? "Auto-telemetry started." : "Auto-telemetry paused.";
       refreshSummary();
     } catch (err) {
-      box.textContent = `Blocked (${err.status || "Error"}): ${err.message}`;
-      refreshSecurityLogs();
+      box.classList.add("alert-danger");
+      box.textContent = err.message;
     }
   });
 
-  $("security-logs-body").addEventListener("click", async (e) => {
-    const btn = e.target.closest(".ack-btn");
-    if (!btn) return;
-    const id = btn.dataset.id;
+  // Admin User Management
+  $("create-user-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const box = $("user-mgmt-feedback");
+    box.classList.remove("hidden", "alert-danger");
+    const username = $("new-username").value.trim();
+    const password = $("new-password").value;
+    const role = $("new-role").value;
+
     try {
-      await apiFetch(`/api/security-logs/${id}/acknowledge`, { method: "POST" });
-      refreshSecurityLogs();
-      refreshSummary();
+      const res = await apiFetch("/api/users", {
+        method: "POST",
+        body: JSON.stringify({ username, password, role }),
+      });
+      box.textContent = `Created account '${res.user.username}' (${res.user.role}).`;
+      $("create-user-form").reset();
+      refreshUsers();
     } catch (err) {
-      alert(err.message);
+      box.classList.add("alert-danger");
+      box.textContent = err.message;
     }
   });
 
-  // Chart hover tooltip
-  $("telemetry-chart").addEventListener("mousemove", (e) => {
-    const tooltip = $("chart-tooltip");
-    if (!state.chartPoints.length) return;
-    const rect = e.target.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
+  $("users-table-body").addEventListener("click", async (e) => {
+    const saveBtn = e.target.closest(".user-save-btn");
+    const delBtn = e.target.closest(".user-del-btn");
+    const box = $("user-mgmt-feedback");
 
-    let nearest = state.chartPoints[0];
-    let minDist = Math.abs(mx - nearest.x);
-    for (const pt of state.chartPoints) {
-      const d = Math.abs(mx - pt.x);
-      if (d < minDist) {
-        minDist = d;
-        nearest = pt;
+    if (saveBtn) {
+      const id = saveBtn.dataset.id;
+      const row = saveBtn.closest("tr");
+      const role = row.querySelector(".user-role-select").value;
+      const password = row.querySelector(".user-pass-input").value;
+      const body = { role };
+      if (password) body.password = password;
+
+      box.classList.remove("hidden", "alert-danger");
+      try {
+        const res = await apiFetch(`/api/users/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        });
+        box.textContent = `Updated '${res.user.username}' (${res.user.role}).`;
+        refreshUsers();
+      } catch (err) {
+        box.classList.add("alert-danger");
+        box.textContent = err.message;
       }
     }
 
-    if (minDist > 26) {
-      tooltip.classList.add("hidden");
-      return;
+    if (delBtn) {
+      const id = delBtn.dataset.id;
+      box.classList.remove("hidden", "alert-danger");
+      try {
+        await apiFetch(`/api/users/${id}`, { method: "DELETE" });
+        box.textContent = `Deleted user ID ${id}.`;
+        refreshUsers();
+      } catch (err) {
+        box.classList.add("alert-danger");
+        box.textContent = err.message;
+      }
     }
-
-    const r = nearest.reading;
-    tooltip.innerHTML = `
-      <strong>${escapeHtml(formatTime(r.timestamp))} (${escapeHtml(r.status)})</strong><br/>
-      Solar: ${r.solar} kW | Load: ${r.load} kW | Battery: ${r.battery}%<br/>
-      ML Score: ${r.ml_score ?? "-"}
-    `;
-    tooltip.style.left = `${Math.min(rect.width - 190, Math.max(10, nearest.x + 10))}px`;
-    tooltip.style.top = `${Math.max(10, nearest.y - 36)}px`;
-    tooltip.classList.remove("hidden");
   });
 
-  $("telemetry-chart").addEventListener("mouseleave", () => {
-    $("chart-tooltip").classList.add("hidden");
-  });
+  bindChartTooltip("chart-power-flow", "tooltip-power", "power", (r) => `
+    <strong>${escapeHtml(formatTime(r.timestamp))} (${escapeHtml(r.status)})</strong><br/>
+    Solar: ${r.solar} kW | Load: ${r.load} kW
+  `);
+  bindChartTooltip("chart-battery-soc", "tooltip-battery", "battery", (r) => `
+    <strong>${escapeHtml(formatTime(r.timestamp))} (${escapeHtml(r.status)})</strong><br/>
+    Battery SoC: ${r.battery}%
+  `);
 
-  window.addEventListener("resize", drawChart);
+  window.addEventListener("resize", drawActiveCharts);
 
   // Boot
   (async function init() {

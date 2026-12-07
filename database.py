@@ -4,9 +4,18 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import sqlite3
 from typing import Any
-from werkzeug.security import generate_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 import config
+
+VALID_ROLES = ("admin", "operator", "viewer")
+
+
+def _safe_check_password(password_hash: str, password: str) -> bool:
+    try:
+        return bool(password_hash) and check_password_hash(password_hash, password)
+    except ValueError:
+        return False
 
 
 def _utc_now_iso() -> str:
@@ -62,6 +71,7 @@ def init_db() -> None:
             );
 
             CREATE INDEX IF NOT EXISTS idx_readings_created_at ON readings(id DESC);
+            CREATE INDEX IF NOT EXISTS idx_readings_hash_ts ON readings(payload_hash, timestamp);
 
             CREATE TABLE IF NOT EXISTS security_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -100,16 +110,28 @@ def init_db() -> None:
         )
 
         now = _utc_now_iso()
-        for username, password, role in config.DEFAULT_USERS:
+        for username, password, role in config.get_configured_users():
+            clean_user = username.strip()
+            if not clean_user or not password or role not in VALID_ROLES:
+                continue
             existing = conn.execute(
-                "SELECT id FROM users WHERE username = ?",
-                (username,),
+                "SELECT id, password_hash, role FROM users WHERE username = ?",
+                (clean_user,),
             ).fetchone()
             if existing is None:
                 conn.execute(
                     "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
-                    (username, generate_password_hash(password), role, now),
+                    (clean_user, generate_password_hash(password), role, now),
                 )
+            else:
+                needs_role = existing["role"] != role
+                needs_pass = not _safe_check_password(existing["password_hash"], password)
+                if needs_role or needs_pass:
+                    new_hash = generate_password_hash(password) if needs_pass else existing["password_hash"]
+                    conn.execute(
+                        "UPDATE users SET password_hash = ?, role = ? WHERE id = ?",
+                        (new_hash, role, existing["id"]),
+                    )
 
 
 def get_user_by_username(username: str) -> dict[str, Any] | None:
@@ -120,6 +142,137 @@ def get_user_by_username(username: str) -> dict[str, Any] | None:
             (username,),
         ).fetchone()
         return dict(row) if row else None
+
+
+def get_user_by_id(user_id: int) -> dict[str, Any] | None:
+    """Fetch a sanitized user record (without password_hash) by ID."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT id, username, role, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def list_users() -> list[dict[str, Any]]:
+    """Return all user accounts without exposing password hashes."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, username, role, created_at FROM users ORDER BY id ASC"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def create_user(username: str, password: str, role: str) -> dict[str, Any]:
+    """Create a new RBAC user account with a securely hashed password."""
+    clean_user = username.strip()
+    clean_role = role.strip().lower()
+    if len(clean_user) < 2 or not all(ch.isalnum() or ch in "._-" for ch in clean_user):
+        raise ValueError("Username must be at least 2 characters (letters, digits, ., _, -).")
+    if len(password) < 6:
+        raise ValueError("Password must be at least 6 characters.")
+    if clean_role not in VALID_ROLES:
+        raise ValueError(f"Role must be one of: {', '.join(VALID_ROLES)}.")
+
+    now = _utc_now_iso()
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT id FROM users WHERE username = ?",
+            (clean_user,),
+        ).fetchone()
+        if existing is not None:
+            raise ValueError(f"Username '{clean_user}' already exists.")
+        cursor = conn.execute(
+            "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
+            (clean_user, generate_password_hash(password), clean_role, now),
+        )
+        row = conn.execute(
+            "SELECT id, username, role, created_at FROM users WHERE id = ?",
+            (cursor.lastrowid,),
+        ).fetchone()
+        return dict(row)
+
+
+def update_user(
+    user_id: int,
+    *,
+    role: str | None = None,
+    password: str | None = None,
+) -> dict[str, Any] | None:
+    """Update a user's role and/or password hash while protecting the last admin."""
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT id, username, role FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if existing is None:
+            return None
+
+        updates: list[str] = []
+        params: list[Any] = []
+
+        if role is not None:
+            clean_role = role.strip().lower()
+            if clean_role not in VALID_ROLES:
+                raise ValueError(f"Role must be one of: {', '.join(VALID_ROLES)}.")
+            if existing["role"] == "admin" and clean_role != "admin":
+                admin_count = conn.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+                if admin_count <= 1:
+                    raise ValueError("Cannot demote the last admin account.")
+            updates.append("role = ?")
+            params.append(clean_role)
+
+        if password is not None and password != "":
+            if len(password) < 6:
+                raise ValueError("Password must be at least 6 characters.")
+            updates.append("password_hash = ?")
+            params.append(generate_password_hash(password))
+
+        if not updates:
+            raise ValueError("No valid fields provided to update.")
+
+        params.append(user_id)
+        conn.execute(f"UPDATE users SET {', '.join(updates)} WHERE id = ?", tuple(params))
+        row = conn.execute(
+            "SELECT id, username, role, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def delete_user(user_id: int, current_username: str) -> bool:
+    """Delete a user account while preventing self-deletion or deleting the last admin."""
+    with get_connection() as conn:
+        existing = conn.execute(
+            "SELECT id, username, role FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if existing is None:
+            return False
+        if existing["username"] == current_username:
+            raise ValueError("You cannot delete your own active account.")
+        if existing["role"] == "admin":
+            admin_count = conn.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+            if admin_count <= 1:
+                raise ValueError("Cannot delete the last admin account.")
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        return True
+
+
+def is_duplicate_signed_reading(payload_hash: str, timestamp: str) -> bool:
+    """Return True if a valid signed packet with the same digest and timestamp was already stored."""
+    if not payload_hash or not timestamp:
+        return False
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT 1 FROM readings
+            WHERE payload_hash = ? AND timestamp = ? AND integrity_valid = 1
+            LIMIT 1
+            """,
+            (payload_hash, timestamp),
+        ).fetchone()
+        return row is not None
 
 
 def insert_reading(
@@ -326,7 +479,8 @@ def get_dashboard_summary() -> dict[str, Any]:
                 SUM(CASE WHEN status = 'NORMAL' THEN 1 ELSE 0 END) AS normal_count,
                 SUM(CASE WHEN status = 'ML_ANOMALY' THEN 1 ELSE 0 END) AS anomaly_count,
                 SUM(CASE WHEN status = 'HASH_TAMPERED' THEN 1 ELSE 0 END) AS tampered_count,
-                SUM(CASE WHEN status = 'INVALID_DATA' THEN 1 ELSE 0 END) AS invalid_count
+                SUM(CASE WHEN status = 'INVALID_DATA' THEN 1 ELSE 0 END) AS invalid_count,
+                SUM(CASE WHEN status = 'REPLAY_ATTACK' THEN 1 ELSE 0 END) AS replay_count
             FROM readings
             """
         ).fetchone()
@@ -336,7 +490,12 @@ def get_dashboard_summary() -> dict[str, Any]:
             SELECT
                 COUNT(*) AS total_alerts,
                 SUM(CASE WHEN acknowledged = 0 THEN 1 ELSE 0 END) AS unacknowledged_alerts,
-                SUM(CASE WHEN acknowledged = 0 AND severity IN ('HIGH', 'CRITICAL') THEN 1 ELSE 0 END) AS critical_open_alerts
+                SUM(CASE WHEN acknowledged = 0 AND severity IN ('HIGH', 'CRITICAL') THEN 1 ELSE 0 END) AS critical_open_alerts,
+                SUM(CASE WHEN event_type = 'FDI_VALIDATION_FAILED' THEN 1 ELSE 0 END) AS fdi_events,
+                SUM(CASE WHEN event_type = 'REPLAY_ATTACK' THEN 1 ELSE 0 END) AS replay_events,
+                SUM(CASE WHEN event_type = 'HASH_TAMPERING' THEN 1 ELSE 0 END) AS hash_events,
+                SUM(CASE WHEN event_type = 'ML_ANOMALY' THEN 1 ELSE 0 END) AS ml_events,
+                SUM(CASE WHEN event_type IN ('AUTH_FAILURE', 'RBAC_DENIED') THEN 1 ELSE 0 END) AS auth_rbac_events
             FROM security_logs
             """
         ).fetchone()
@@ -350,10 +509,16 @@ def get_dashboard_summary() -> dict[str, Any]:
             "anomalies": counts_row["anomaly_count"] or 0,
             "tampered": counts_row["tampered_count"] or 0,
             "invalid": counts_row["invalid_count"] or 0,
+            "replay": counts_row["replay_count"] or 0,
         },
         "alert_stats": {
             "total": alerts_row["total_alerts"] or 0,
             "unacknowledged": alerts_row["unacknowledged_alerts"] or 0,
             "critical_open": alerts_row["critical_open_alerts"] or 0,
+            "fdi_events": alerts_row["fdi_events"] or 0,
+            "replay_events": alerts_row["replay_events"] or 0,
+            "hash_events": alerts_row["hash_events"] or 0,
+            "ml_events": alerts_row["ml_events"] or 0,
+            "auth_rbac_events": alerts_row["auth_rbac_events"] or 0,
         },
     }

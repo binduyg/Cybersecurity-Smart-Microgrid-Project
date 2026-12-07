@@ -14,6 +14,7 @@ import config
 from generate_dataset import ensure_datasets_exist
 
 FEATURE_COLUMNS = ["solar", "battery", "load", "net_power", "hour_sin", "hour_cos"]
+MODEL_VERSION = 2
 
 
 def _parse_hour(timestamp_value: str) -> float:
@@ -26,10 +27,10 @@ def _parse_hour(timestamp_value: str) -> float:
 
 def build_feature_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     """Convert raw microgrid readings DataFrame into the ML feature matrix."""
-    if "hour" in df.columns:
-        hours = df["hour"].astype(float)
-    else:
+    if "timestamp" in df.columns:
         hours = df["timestamp"].astype(str).map(_parse_hour)
+    else:
+        hours = df["hour"].astype(float)
 
     angles = 2.0 * math.pi * (hours / 24.0)
     features = pd.DataFrame(
@@ -101,6 +102,7 @@ def train_and_save_model(force_dataset: bool = False) -> dict:
     bundle = {
         "pipeline": pipeline,
         "feature_columns": FEATURE_COLUMNS,
+        "model_version": MODEL_VERSION,
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "train_rows": len(train_df),
         "contamination": 0.01,
@@ -117,10 +119,14 @@ def train_and_save_model(force_dataset: bool = False) -> dict:
 
 
 def ensure_model_exists() -> dict:
-    """Load the saved Isolation Forest bundle, training it first if missing."""
+    """Load the saved Isolation Forest bundle, training or upgrading it if missing/outdated."""
     if not config.MODEL_PATH.exists():
         train_and_save_model()
-    return joblib.load(config.MODEL_PATH)
+    bundle = joblib.load(config.MODEL_PATH)
+    if bundle.get("model_version") != MODEL_VERSION or bundle.get("feature_columns") != FEATURE_COLUMNS:
+        train_and_save_model(force_dataset=True)
+        bundle = joblib.load(config.MODEL_PATH)
+    return bundle
 
 
 def predict_anomaly(model_bundle: dict, solar: float, battery: float, load: float, timestamp: str) -> tuple[int, float]:

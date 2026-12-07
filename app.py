@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 import json
+import os
 import queue
 import threading
 import time
@@ -65,6 +66,7 @@ class MicrogridBackendState:
         self._sim_stop_event = threading.Event()
         self._sim_running = False
         self._sim_battery = 62.0
+        self._last_valid_payload: dict[str, Any] | None = None
         self._process_lock = threading.Lock()
 
     def broadcast_security_log(self, log_row: dict[str, Any]) -> None:
@@ -217,7 +219,45 @@ class MicrogridBackendState:
                 )
                 return {"status": "HASH_TAMPERED", "reading": reading_row, "alert": log_row, "controller_action": ctrl_row}
 
-            # 3. Data Validation (types, required keys, physical limits, timestamp freshness)
+            # 3. Replay & Timestamp Freshness Check (stale, future, or duplicate signed packet)
+            is_replay, replay_reason, replay_ts = security.check_replay_attack(payload)
+            if is_replay:
+                reading_row = database.insert_reading(
+                    timestamp=replay_ts or ts_value,
+                    solar=raw_solar,
+                    battery=raw_battery,
+                    load=raw_load,
+                    net_power=raw_net,
+                    payload_hash=str(received_hash),
+                    integrity_valid=True,
+                    validation_valid=False,
+                    ml_prediction=None,
+                    ml_score=None,
+                    status="REPLAY_ATTACK",
+                    source=source,
+                )
+                log_row = database.insert_security_log(
+                    event_type="REPLAY_ATTACK",
+                    severity="HIGH",
+                    source=source,
+                    message=f"Replay attack blocked: {replay_reason}",
+                    details=f"Received timestamp={ts_value}, sha256={received_hash}",
+                    timestamp=replay_ts or ts_value,
+                )
+                self.broadcaster.publish("reading", reading_row)
+                self.broadcaster.publish("alert", log_row)
+                ctrl_row = self._run_controller_step(
+                    reading_id=reading_row["id"],
+                    status="REPLAY_ATTACK",
+                    solar=raw_solar,
+                    battery=raw_battery,
+                    load=raw_load,
+                    timestamp=replay_ts or ts_value,
+                    source=source,
+                )
+                return {"status": "REPLAY_ATTACK", "reading": reading_row, "alert": log_row, "controller_action": ctrl_row}
+
+            # 4. Data Validation (types, required keys, physical bounds)
             valid_ok, val_errors, cleaned = security.validate_reading_payload(payload)
             if not valid_ok or cleaned is None:
                 reading_row = database.insert_reading(
@@ -255,7 +295,7 @@ class MicrogridBackendState:
                 )
                 return {"status": "INVALID_DATA", "reading": reading_row, "alert": log_row, "controller_action": ctrl_row}
 
-            # 4. Isolation Forest ML Anomaly Detection
+            # 5. Isolation Forest ML Anomaly Detection
             prediction, score = train_model.predict_anomaly(
                 self.model_bundle,
                 cleaned["solar"],
@@ -263,12 +303,9 @@ class MicrogridBackendState:
                 cleaned["load"],
                 cleaned["timestamp"],
             )
-            print(
-                f"ML DEBUG | Solar={cleaned['solar']} | "
-                f"Battery={cleaned['battery']} | Load={cleaned['load']} | "
-                f"Prediction={prediction} | Score={score}"
-            )
             status = "NORMAL" if prediction == 1 else "ML_ANOMALY"
+            if status == "NORMAL":
+                self._last_valid_payload = dict(payload)
 
             reading_row = database.insert_reading(
                 timestamp=cleaned["timestamp"],
@@ -317,7 +354,10 @@ class MicrogridBackendState:
         if self.mqtt_client is not None:
             return
 
-        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="MicrogridFlaskSubscriber")
+        client = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2,
+            client_id=f"MicrogridFlaskSubscriber_{os.getpid()}",
+        )
 
         def on_connect(c, userdata, flags, reason_code, properties):
             if reason_code == 0:
@@ -369,7 +409,11 @@ class MicrogridBackendState:
             self._sim_running = True
             while not self._sim_stop_event.is_set():
                 try:
-                    payload, next_bat = secure_publisher.build_simulated_payload("normal", self._sim_battery)
+                    payload, next_bat = secure_publisher.build_simulated_payload(
+                        "normal",
+                        self._sim_battery,
+                        dt_hours=1.0 / 120.0,
+                    )
                     self._sim_battery = next_bat
                     secure_publisher.publish_payload_once(payload, client_id="MicrogridAutoSimulator")
                 except Exception as exc:
@@ -575,12 +619,21 @@ def create_app(*, start_mqtt: bool = True, start_auto_sim: bool = True) -> Flask
     @app.route("/api/simulate/<mode>", methods=["POST"])
     @security.require_roles("admin")
     def simulate_event(mode: str):
-        if mode not in ("normal", "fdi", "hash_tamper", "ml_anomaly", "replay"):
+        if mode not in ("normal", "fdi", "hash_tamper", "ml_anomaly", "replay", "replay_duplicate"):
             return jsonify({"error": f"Unknown simulation mode '{mode}'."}), 400
 
-        payload, next_bat = secure_publisher.build_simulated_payload(mode, state._sim_battery)
-        if mode == "normal":
-            state._sim_battery = next_bat
+        if mode == "replay_duplicate":
+            if state._last_valid_payload is not None:
+                payload = dict(state._last_valid_payload)
+            else:
+                seed_payload, next_bat = secure_publisher.build_simulated_payload("normal", state._sim_battery)
+                state._sim_battery = next_bat
+                state.process_incoming_payload(seed_payload, source="direct-sim:seed")
+                payload = dict(seed_payload)
+        else:
+            payload, next_bat = secure_publisher.build_simulated_payload(mode, state._sim_battery)
+            if mode == "normal":
+                state._sim_battery = next_bat
 
         # Publish through Mosquitto so the simulation executes the real MQTT pipeline
         try:
@@ -605,6 +658,83 @@ def create_app(*, start_mqtt: bool = True, start_auto_sim: bool = True) -> Flask
                 "payload": payload,
             }
         )
+
+    @app.route("/api/users", methods=["GET"])
+    @security.require_roles("admin")
+    def get_users():
+        return jsonify({"users": database.list_users()})
+
+    @app.route("/api/users", methods=["POST"])
+    @security.require_roles("admin")
+    def add_user():
+        body = request.get_json(silent=True) or {}
+        username = str(body.get("username", "")).strip()
+        password = str(body.get("password", ""))
+        role = str(body.get("role", "viewer")).strip().lower()
+        try:
+            user = database.create_user(username, password, role)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        log_row = database.insert_security_log(
+            event_type="USER_MANAGEMENT",
+            severity="INFO",
+            source=f"user:{g.current_user['username']}",
+            message=f"Admin '{g.current_user['username']}' created user '{user['username']}' (role={user['role']})",
+            details=f"user_id={user['id']}",
+        )
+        state.broadcaster.publish("alert", log_row)
+        return jsonify({"user": user}), 201
+
+    @app.route("/api/users/<int:user_id>", methods=["PATCH"])
+    @security.require_roles("admin")
+    def modify_user(user_id: int):
+        body = request.get_json(silent=True) or {}
+        role = body.get("role")
+        password = body.get("password")
+        try:
+            updated = database.update_user(
+                user_id,
+                role=str(role) if role is not None else None,
+                password=str(password) if password is not None else None,
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        if updated is None:
+            return jsonify({"error": "User not found."}), 404
+
+        log_row = database.insert_security_log(
+            event_type="USER_MANAGEMENT",
+            severity="INFO",
+            source=f"user:{g.current_user['username']}",
+            message=f"Admin '{g.current_user['username']}' updated user '{updated['username']}' (role={updated['role']})",
+            details=f"user_id={updated['id']}",
+        )
+        state.broadcaster.publish("alert", log_row)
+        return jsonify({"user": updated})
+
+    @app.route("/api/users/<int:user_id>", methods=["DELETE"])
+    @security.require_roles("admin")
+    def remove_user(user_id: int):
+        target = database.get_user_by_id(user_id)
+        if target is None:
+            return jsonify({"error": "User not found."}), 404
+        try:
+            deleted = database.delete_user(user_id, g.current_user["username"])
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        if not deleted:
+            return jsonify({"error": "User not found."}), 404
+
+        log_row = database.insert_security_log(
+            event_type="USER_MANAGEMENT",
+            severity="INFO",
+            source=f"user:{g.current_user['username']}",
+            message=f"Admin '{g.current_user['username']}' deleted user '{target['username']}' (role={target['role']})",
+            details=f"user_id={user_id}",
+        )
+        state.broadcaster.publish("alert", log_row)
+        return jsonify({"deleted": True, "id": user_id})
 
     @app.route("/api/simulator/auto", methods=["POST"])
     @security.require_roles("admin")
@@ -647,9 +777,12 @@ def create_app(*, start_mqtt: bool = True, start_auto_sim: bool = True) -> Flask
 
     return app
 
-app = create_app(start_mqtt=True, start_auto_sim=True)
+if os.environ.get("MICROGRID_SKIP_AUTOINIT", "").lower() in ("1", "true", "yes"):
+    app = None
+else:
+    app = create_app(start_mqtt=True, start_auto_sim=True)
 
 if __name__ == "__main__":
-    flask_app = app
+    flask_app = app or create_app(start_mqtt=True, start_auto_sim=True)
     print(f"Starting Microgrid Security Dashboard at http://{config.FLASK_HOST}:{config.FLASK_PORT}")
     flask_app.run(host=config.FLASK_HOST, port=config.FLASK_PORT, debug=False, use_reloader=False, threaded=True)

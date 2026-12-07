@@ -19,14 +19,30 @@ import security
 _rng = np.random.default_rng()
 
 
-def build_simulated_payload(mode: str = "normal", battery_soc: float = 62.0) -> tuple[dict, float]:
+def _current_local_time() -> datetime:
+    """Return timezone-aware current timestamp in configured or host local timezone."""
+    tz = config.get_timezone()
+    if tz is not None:
+        return datetime.now(tz)
+    return datetime.now().astimezone()
+
+
+def build_simulated_payload(
+    mode: str = "normal",
+    battery_soc: float = 62.0,
+    dt_hours: float = 1.0 / 120.0,
+) -> tuple[dict, float]:
     """Build an MQTT payload for normal telemetry or a simulated cyberattack."""
-    # Use local timezone-aware timestamp so the ML hour matches the local solar/load curve
-    now = datetime.now().astimezone()
+    now = _current_local_time()
     ts = now.isoformat()
     sim_hour = now.hour + now.minute / 60.0 + now.second / 3600.0
 
-    solar, next_battery, load = simulate_normal_step(sim_hour, battery_soc, _rng)
+    solar, next_battery, load = simulate_normal_step(
+        sim_hour,
+        battery_soc,
+        _rng,
+        dt_hours=dt_hours,
+    )
 
     if mode == "normal":
         payload = {
@@ -54,10 +70,10 @@ def build_simulated_payload(mode: str = "normal", battery_soc: float = 62.0) -> 
         return payload, next_battery
 
     if mode == "fdi":
-        # Out-of-range False Data Injection with a valid hash to test validation layer
-        fdi_solar = 42.5
-        fdi_battery = 138.0
-        fdi_load = -3.5
+        # Out-of-range False Data Injection with varied invalid values & a valid hash
+        fdi_solar = round(float(_rng.choice([_rng.uniform(22.0, 58.0), _rng.uniform(-12.0, -1.5)])), 2)
+        fdi_battery = round(float(_rng.choice([_rng.uniform(112.0, 165.0), _rng.uniform(-25.0, -3.0)])), 2)
+        fdi_load = round(float(_rng.choice([_rng.uniform(-10.0, -1.2), _rng.uniform(20.0, 48.0)])), 2)
         payload = {
             "timestamp": ts,
             "solar": fdi_solar,
@@ -70,10 +86,34 @@ def build_simulated_payload(mode: str = "normal", battery_soc: float = 62.0) -> 
 
     if mode == "ml_anomaly":
         # Within physical limits (0..15 kW, 0..100%) and valid hash,
-        # but highly abnormal combination caught by Isolation Forest
-        anom_solar = 14.8
-        anom_battery = 4.5
-        anom_load = 14.9
+        # using varied abnormal operating combinations caught by Isolation Forest
+        anomaly_profiles = [
+            # Simultaneous extreme solar + extreme load + depleted battery
+            lambda: (
+                round(float(_rng.uniform(12.8, 14.9)), 2),
+                round(float(_rng.uniform(1.5, 9.5)), 2),
+                round(float(_rng.uniform(12.8, 14.9)), 2),
+            ),
+            # Sudden extreme load surge with minimal solar & low battery
+            lambda: (
+                round(float(_rng.uniform(0.0, 0.8)), 2),
+                round(float(_rng.uniform(1.0, 8.0)), 2),
+                round(float(_rng.uniform(12.5, 14.9)), 2),
+            ),
+            # Maximum solar surplus with near-full battery & near-zero load
+            lambda: (
+                round(float(_rng.uniform(13.2, 14.9)), 2),
+                round(float(_rng.uniform(97.5, 99.9)), 2),
+                round(float(_rng.uniform(0.05, 0.35)), 2),
+            ),
+            # Heavy grid overload with erratic solar spike and critical battery
+            lambda: (
+                round(float(_rng.uniform(12.0, 14.5)), 2),
+                round(float(_rng.uniform(2.0, 11.0)), 2),
+                round(float(_rng.uniform(11.8, 14.5)), 2),
+            ),
+        ]
+        anom_solar, anom_battery, anom_load = anomaly_profiles[int(_rng.integers(0, len(anomaly_profiles)))]()
         payload = {
             "timestamp": ts,
             "solar": anom_solar,

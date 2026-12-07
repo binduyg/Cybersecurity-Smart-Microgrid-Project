@@ -101,8 +101,63 @@ def verify_reading_hash(payload: dict[str, Any]) -> tuple[bool, str, str | None,
     return False, "SHA-256 digest mismatch (payload tampered or forged)", received_hash, expected_hash
 
 
+def parse_reading_timestamp(ts_raw: Any) -> tuple[bool, str | None, datetime | None, str | None]:
+    """Parse an ISO-8601 timestamp string into a timezone-aware datetime and normalized ISO string."""
+    if not isinstance(ts_raw, str) or not ts_raw.strip():
+        return False, None, None, "Field 'timestamp' must be a non-empty ISO-8601 string"
+    try:
+        parsed_dt = datetime.fromisoformat(ts_raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False, None, None, f"Invalid ISO-8601 timestamp: '{ts_raw}'"
+    if parsed_dt.tzinfo is None:
+        parsed_dt = parsed_dt.replace(tzinfo=timezone.utc)
+    return True, parsed_dt.isoformat(), parsed_dt, None
+
+
+def check_replay_attack(payload: Any) -> tuple[bool, str, str | None]:
+    """Detect stale timestamps, future-dated timestamps, and duplicate signed packets.
+
+    Returns:
+        (is_replay, reason, normalized_timestamp)
+    """
+    if not isinstance(payload, dict):
+        return False, "", None
+
+    ok, ts_clean, parsed_dt, _ = parse_reading_timestamp(payload.get("timestamp"))
+    if not ok or parsed_dt is None or ts_clean is None:
+        return False, "", None
+
+    age_seconds = (datetime.now(timezone.utc) - parsed_dt.astimezone(timezone.utc)).total_seconds()
+    if age_seconds > config.MAX_READING_AGE_SECONDS:
+        return (
+            True,
+            f"Stale timestamp detected ({int(age_seconds)}s old; max allowed {config.MAX_READING_AGE_SECONDS}s)",
+            ts_clean,
+        )
+    if age_seconds < -60:
+        return (
+            True,
+            f"Future-dated timestamp detected ({int(-age_seconds)}s ahead of server UTC clock)",
+            ts_clean,
+        )
+
+    received_hash = payload.get("sha256")
+    if isinstance(received_hash, str) and received_hash.strip():
+        clean_hash = received_hash.strip()
+        if database.is_duplicate_signed_reading(clean_hash, ts_clean) or database.is_duplicate_signed_reading(
+            clean_hash, str(payload.get("timestamp"))
+        ):
+            return (
+                True,
+                f"Duplicate signed packet detected (timestamp={ts_clean}, sha256={clean_hash[:12]}...)",
+                ts_clean,
+            )
+
+    return False, "Timestamp freshness and uniqueness verified", ts_clean
+
+
 def validate_reading_payload(payload: Any) -> tuple[bool, list[str], dict[str, Any] | None]:
-    """Validate structure, data types, timestamp, and physical bounds of a reading."""
+    """Validate structure, data types, timestamp syntax, and physical bounds of a reading."""
     errors: list[str] = []
     if not isinstance(payload, dict):
         return False, ["Payload must be a JSON object"], None
@@ -115,27 +170,9 @@ def validate_reading_payload(payload: Any) -> tuple[bool, list[str], dict[str, A
     if errors:
         return False, errors, None
 
-    # Validate timestamp format and freshness (anti-replay check)
-    ts_raw = payload["timestamp"]
-    if not isinstance(ts_raw, str):
-        errors.append("Field 'timestamp' must be an ISO-8601 string")
-        ts_clean = None
-    else:
-        try:
-            parsed_dt = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
-            if parsed_dt.tzinfo is None:
-                parsed_dt = parsed_dt.replace(tzinfo=timezone.utc)
-            age_seconds = (datetime.now(timezone.utc) - parsed_dt.astimezone(timezone.utc)).total_seconds()
-            if age_seconds > config.MAX_READING_AGE_SECONDS:
-                errors.append(
-                    f"Stale/replayed timestamp ({int(age_seconds)}s old; max allowed {config.MAX_READING_AGE_SECONDS}s)"
-                )
-            elif age_seconds < -60:
-                errors.append(f"Timestamp is too far in the future ({int(-age_seconds)}s ahead)")
-            ts_clean = parsed_dt.isoformat()
-        except ValueError:
-            errors.append(f"Invalid ISO-8601 timestamp: '{ts_raw}'")
-            ts_clean = None
+    ts_ok, ts_clean, _, ts_err = parse_reading_timestamp(payload["timestamp"])
+    if not ts_ok or ts_clean is None:
+        errors.append(ts_err or "Invalid timestamp")
 
     # Validate numeric fields and physical bounds
     cleaned_numbers: dict[str, float] = {}
@@ -181,7 +218,11 @@ def authenticate_user(username: str, password: str) -> dict[str, Any] | None:
     user = database.get_user_by_username(username.strip())
     if not user:
         return None
-    if not check_password_hash(user["password_hash"], password):
+    try:
+        valid = check_password_hash(user["password_hash"], password)
+    except ValueError:
+        valid = False
+    if not valid:
         return None
     return {
         "id": user["id"],
