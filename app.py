@@ -14,6 +14,7 @@ import paho.mqtt.client as mqtt
 import config
 from controller import MicrogridSmartController
 import database
+import report_generator
 import secure_publisher
 import security
 import train_model
@@ -615,6 +616,29 @@ def create_app(*, start_mqtt: bool = True, start_auto_sim: bool = True) -> Flask
             return jsonify({"error": "Security log entry not found."}), 404
         state.broadcaster.publish("alert_ack", updated)
         return jsonify({"log": updated})
+
+    @app.route("/api/reports/alert-pdf", methods=["GET"])
+    @security.require_roles("admin", "operator", "viewer")
+    def download_alert_report_pdf():
+        summary = database.get_dashboard_summary()
+        all_logs = database.get_security_logs(limit=100)
+        attack_alerts = [row for row in all_logs if row.get("event_type") != "AUTH_SUCCESS"]
+        attack_readings = database.get_attack_readings(limit=30)
+        generated_by = f"{g.current_user['username']} ({g.current_user['role']})"
+        pdf_bytes = report_generator.build_alert_report_pdf(
+            summary=summary,
+            alerts=attack_alerts,
+            attack_readings=attack_readings,
+            generated_by=generated_by,
+        )
+        return Response(
+            pdf_bytes,
+            mimetype="application/pdf",
+            headers={
+                "Content-Disposition": 'attachment; filename="alert_report.pdf"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     @app.route("/api/simulate/<mode>", methods=["POST"])
     @security.require_roles("admin")

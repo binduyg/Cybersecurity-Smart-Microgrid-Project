@@ -10,6 +10,7 @@
     grid: "Grid Status",
     ml: "AI/ML Anomaly Detection",
     alerts: "Cybersecurity Alerts",
+    "alert-report": "Alert Report",
     controller: "Controller Status",
     logs: "Security Logs",
     "attack-lab": "Attack Lab",
@@ -28,6 +29,7 @@
     summary: null,
     mlMetrics: null,
     eventSource: null,
+    popupTimer: null,
     hoverMaps: {},
   };
 
@@ -628,6 +630,22 @@
           </tr>
         `).join("")
       : '<tr><td colspan="6" class="empty-cell">No logs matching filters</td></tr>';
+
+    // Alert Report preview table (attack & security events only)
+    const attackAlerts = state.alerts.filter((l) => l.event_type !== "AUTH_SUCCESS");
+    const reportBody = $("report-attacks-body");
+    if (reportBody) {
+      reportBody.innerHTML = attackAlerts.length
+        ? attackAlerts.map((l) => `
+            <tr>
+              <td>${escapeHtml(formatTime(l.timestamp))}</td>
+              <td><span class="badge ${severityBadgeClass(l.severity)}">${escapeHtml(l.severity)}</span></td>
+              <td class="mono">${escapeHtml(l.event_type)}</td>
+              <td>${escapeHtml(l.message)}</td>
+            </tr>
+          `).join("")
+        : '<tr><td colspan="4" class="empty-cell">No attacks recorded yet.</td></tr>';
+    }
   }
 
   function renderUsersTable() {
@@ -889,6 +907,61 @@
     canvas.addEventListener("mouseleave", () => tip.classList.add("hidden"));
   }
 
+  function showTopAlertPopup(alert) {
+    const popup = $("top-alert-popup");
+    if (!popup || !alert) return;
+    $("popup-severity").textContent = alert.severity || "HIGH";
+    $("popup-severity").className = `badge ${severityBadgeClass(alert.severity)}`;
+    $("popup-title").textContent = alert.event_type || "SECURITY ALERT";
+    $("popup-message").textContent = alert.message || "Security event detected.";
+    popup.classList.remove("hidden");
+
+    if (state.popupTimer) clearTimeout(state.popupTimer);
+    state.popupTimer = setTimeout(() => {
+      popup.classList.add("hidden");
+    }, 8000);
+  }
+
+  async function downloadAlertReport(triggerBtn) {
+    const feedback = $("report-feedback");
+    if (triggerBtn) triggerBtn.disabled = true;
+    if (feedback) {
+      feedback.classList.remove("hidden", "alert-danger");
+      feedback.textContent = "Generating PDF Alert Report...";
+    }
+    try {
+      const resp = await fetch("/api/reports/alert-pdf", {
+        headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+      });
+      if (resp.status === 401) {
+        logout();
+        return;
+      }
+      if (!resp.ok) {
+        throw new Error(`Failed to generate report (${resp.status})`);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "alert_report.pdf";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      if (feedback) {
+        feedback.textContent = "Downloaded alert_report.pdf.";
+      }
+    } catch (err) {
+      if (feedback) {
+        feedback.classList.add("alert-danger");
+        feedback.textContent = err.message;
+      }
+    } finally {
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
+  }
+
   // Real-time SSE Stream
   function connectStream() {
     if (state.eventSource) state.eventSource.close();
@@ -912,12 +985,13 @@
 
     es.addEventListener("alert", (ev) => {
       const alert = JSON.parse(ev.data);
-      if (alert.severity === "CRITICAL" || alert.severity === "HIGH") {
+      if (alert.severity === "CRITICAL" || alert.severity === "HIGH" || alert.severity === "MEDIUM") {
         $("banner-severity").textContent = alert.severity;
         $("banner-severity").className = `badge ${severityBadgeClass(alert.severity)}`;
         $("banner-title").textContent = alert.event_type;
         $("banner-message").textContent = alert.message;
         $("live-alert-banner").classList.remove("hidden");
+        showTopAlertPopup(alert);
       }
       refreshAlertsAndLogs();
       refreshSummary();
@@ -964,6 +1038,13 @@
 
   $("btn-logout").addEventListener("click", logout);
   $("banner-dismiss").addEventListener("click", () => $("live-alert-banner").classList.add("hidden"));
+  $("popup-close").addEventListener("click", () => $("top-alert-popup").classList.add("hidden"));
+  $("popup-view-alerts").addEventListener("click", () => {
+    $("top-alert-popup").classList.add("hidden");
+    switchView("alerts");
+  });
+  $("btn-download-alert-pdf").addEventListener("click", (e) => downloadAlertReport(e.currentTarget));
+  $("btn-download-alert-pdf-quick").addEventListener("click", (e) => downloadAlertReport(e.currentTarget));
 
   $("btn-open-sidebar").addEventListener("click", () => {
     $("sidebar").classList.add("open");

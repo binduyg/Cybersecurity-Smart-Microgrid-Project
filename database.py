@@ -413,6 +413,17 @@ def get_recent_readings(limit: int = 60, valid_only: bool = False) -> list[dict[
     return [dict(r) for r in reversed(rows)]
 
 
+def get_attack_readings(limit: int = 30) -> list[dict[str, Any]]:
+    """Return recent flagged/anomalous readings ordered newest-first."""
+    safe_limit = max(1, min(int(limit), 200))
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM readings WHERE status != 'NORMAL' ORDER BY id DESC LIMIT ?",
+            (safe_limit,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def get_security_logs(
     limit: int = 100,
     severity: str | None = None,

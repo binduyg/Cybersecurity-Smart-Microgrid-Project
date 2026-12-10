@@ -342,7 +342,18 @@ def run_tests() -> None:
             assert stats["anomalies"] >= 1 and stats["replay"] >= 2
             code_ml, ml_res = _http_json(f"{base}/api/ml/metrics", token=tokens["viewer"])
             assert code_ml == 200 and ml_res.get("available") is True and ml_res.get("accuracy", 0) >= 95.0
-            print(f"[PASS] 11. Summary & ML metrics verified: stats={stats}, ml_accuracy={ml_res['accuracy']}%")
+
+            # Verify downloadable PDF Alert Report
+            pdf_req = urllib.request.Request(
+                f"{base}/api/reports/alert-pdf",
+                headers={"Authorization": f"Bearer {tokens['viewer']}"},
+            )
+            with urllib.request.urlopen(pdf_req, timeout=10) as pdf_resp:
+                pdf_bytes = pdf_resp.read()
+                assert pdf_resp.status == 200
+                assert "application/pdf" in pdf_resp.headers.get("Content-Type", "")
+                assert pdf_bytes.startswith(b"%PDF-1.4") and b"Alert Report" in pdf_bytes
+            print(f"[PASS] 11. Summary, ML metrics & PDF Alert Report ({len(pdf_bytes)} bytes) verified: stats={stats}, ml_accuracy={ml_res['accuracy']}%")
 
         finally:
             state = flask_app.extensions["microgrid_state"]

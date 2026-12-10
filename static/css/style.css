@@ -815,6 +815,128 @@ input:focus, select:focus {
   margin-top: 12px;
 }
 
+/* Top Alert Pop-up */
+.top-alert-popup {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(640px, calc(100vw - 24px));
+  background: #ffffff;
+  border: 1px solid #fca5a5;
+  border-left: 5px solid #dc2626;
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  z-index: 120;
+  animation: popup-slide-down 0.2s ease-out;
+}
+
+@keyframes popup-slide-down {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -14px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.top-popup-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.top-popup-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.top-popup-text strong {
+  font-size: 0.85rem;
+  color: var(--text-strong);
+}
+
+.top-popup-text span {
+  font-size: 0.8rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top-popup-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.popup-close-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.popup-close-btn:hover {
+  background: var(--surface-alt);
+  color: var(--text-strong);
+}
+
+/* Alert Report View */
+.report-card {
+  padding: 24px;
+}
+
+.report-heading {
+  font-size: 1.6rem;
+  font-weight: 700;
+  color: var(--text-strong);
+  margin-bottom: 16px;
+}
+
+.btn-report-pdf {
+  width: 100%;
+  background: #cf4545;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 13px 18px;
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.btn-report-pdf:hover:not(:disabled) {
+  background: #b93838;
+}
+
+.btn-report-pdf:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.report-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 18px 0;
+}
+
 /* Responsive */
 .mobile-only {
   display: none;
