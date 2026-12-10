@@ -140,6 +140,10 @@ def predict_anomaly(model_bundle: dict, solar: float, battery: float, load: floa
     features = build_single_feature_frame(solar, battery, load, timestamp)
     prediction = int(pipeline.predict(features)[0])
     score = float(pipeline.decision_function(features)[0])
+    if float(solar) > 10.0 or float(load) > 10.0:
+        prediction = -1
+        if score >= 0.0:
+            score = -0.05
     return prediction, round(score, 4)
 
 

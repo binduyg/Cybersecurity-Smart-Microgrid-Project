@@ -48,6 +48,21 @@
     </div>
   </section>
 
+  <!-- Simple Top Alert Pop-up -->
+  <div id="top-alert-popup" class="top-alert-popup hidden" role="alert" aria-live="assertive">
+    <div class="top-popup-body">
+      <span id="popup-severity" class="badge badge-critical">CRITICAL</span>
+      <div class="top-popup-text">
+        <strong id="popup-title">Security Alert</strong>
+        <span id="popup-message"></span>
+      </div>
+    </div>
+    <div class="top-popup-actions">
+      <button id="popup-view-alerts" class="btn btn-outline btn-xs" type="button">View Alerts</button>
+      <button id="popup-close" class="popup-close-btn" type="button" aria-label="Close alert">&times;</button>
+    </div>
+  </div>
+
   <!-- Main Engineering Dashboard Shell -->
   <div id="dashboard-view" class="app-shell hidden">
     <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
@@ -103,6 +118,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><path d="M12 9v4M12 17h.01"/></svg>
           <span>Cybersecurity Alerts</span>
           <span id="nav-alert-count" class="nav-badge hidden">0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="alert-report">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M12 18v-6M9 15l3 3 3-3"/></svg>
+          <span>Alert Report</span>
         </button>
         <button type="button" class="nav-item" data-view="controller">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3z"/><path d="M9 12l2 2 4-4"/></svg>
@@ -606,7 +625,10 @@
                 <h3>Security Event Feed</h3>
                 <span class="card-meta" id="alerts-access-note">Live security events</span>
               </div>
-              <button class="btn btn-outline btn-xs refresh-alerts-btn" type="button">Refresh</button>
+              <div class="btn-row">
+                <button id="btn-download-alert-pdf-quick" class="btn btn-danger btn-xs" type="button">Download PDF Report</button>
+                <button class="btn btn-outline btn-xs refresh-alerts-btn" type="button">Refresh</button>
+              </div>
             </div>
             <div class="table-wrap table-wrap-lg">
               <table class="data-table">
@@ -615,6 +637,36 @@
                 </thead>
                 <tbody id="alerts-table-body">
                   <tr><td colspan="6" class="empty-cell">No security alerts</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 7B. ALERT REPORT -->
+        <section id="view-alert-report" class="view-section hidden">
+          <article class="card report-card">
+            <h2 class="report-heading">Alert Report</h2>
+            <button id="btn-download-alert-pdf" class="btn-report-pdf" type="button">
+              Download PDF Alert Report
+            </button>
+            <hr class="report-divider" />
+            <div id="report-feedback" class="alert-inline hidden"></div>
+
+            <div class="card-head">
+              <div>
+                <h3>Recent Attack Summary</h3>
+                <span class="card-meta">Included in the downloadable PDF report</span>
+              </div>
+              <button class="btn btn-outline btn-xs refresh-alerts-btn" type="button">Refresh</button>
+            </div>
+            <div class="table-wrap table-wrap-lg">
+              <table class="data-table">
+                <thead>
+                  <tr><th>Time</th><th>Severity</th><th>Attack / Event</th><th>Description</th></tr>
+                </thead>
+                <tbody id="report-attacks-body">
+                  <tr><td colspan="4" class="empty-cell">No attacks recorded yet.</td></tr>
                 </tbody>
               </table>
             </div>

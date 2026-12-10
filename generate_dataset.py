@@ -28,7 +28,7 @@ def simulate_normal_step(
         day_angle = ((hour - 6.0) / 12.0) * math.pi
         clear_sky_solar = 9.5 * (math.sin(day_angle) ** 1.3)
         cloud_factor = rng.normal(cloud_multiplier, 0.06)
-        solar = float(np.clip(clear_sky_solar * cloud_factor, 0.0, 11.5))
+        solar = float(np.clip(clear_sky_solar * cloud_factor, 0.0, 10.0))
     else:
         solar = 0.0
 
